@@ -1030,6 +1030,44 @@ function createWorld(canvas: HTMLCanvasElement) {
     );
   };
 
+  /**
+   * Castling, drawn from the four squares the engine names. The king and the
+   * rook leave together and land together; the rook swings out toward the
+   * near side on its way, so the two never pass through each other, even
+   * where they change places. Either may not move at all.
+   */
+  const castle = (squares: NonNullable<NonNullable<GameState['lastMove']>['castle']>, game: GameState): boolean => {
+    const king = statues.get(squares.kingFrom);
+    const rook = statues.get(squares.rookFrom);
+    if (!king || !rook || king === rook) return false;
+    busy = true;
+    pace = 1;
+    markers(game);
+    statues.delete(squares.kingFrom);
+    statues.delete(squares.rookFrom);
+    statues.set(squares.kingTo, king);
+    statues.set(squares.rookTo, rook);
+    const kingFrom = squarePosition(squares.kingFrom);
+    const kingTo = squarePosition(squares.kingTo);
+    const rookFrom = squarePosition(squares.rookFrom);
+    const rookTo = squarePosition(squares.rookTo);
+    const quick = calm || minimal;
+    // Toward the mover's own edge of the board.
+    const out = king.userData.code[0] === 'w' ? 1 : -1;
+    tween(
+      calm ? 160 : minimal ? 240 : 520,
+      (k) => {
+        const e = ease(k);
+        const arc = quick ? 0 : Math.sin(k * Math.PI);
+        king.position.lerpVectors(kingFrom, kingTo, e).setY(arc * 0.08);
+        rook.position.lerpVectors(rookFrom, rookTo, e).setY(arc * 0.12);
+        rook.position.z += arc * 0.62 * out;
+      },
+      () => finish(game),
+    );
+    return true;
+  };
+
   const show = (game: GameState) => {
     if (busy) {
       waiting = game;
@@ -1037,6 +1075,19 @@ function createWorld(canvas: HTMLCanvasElement) {
     }
     const before = shown;
     const move = game.lastMove;
+    // A castle is one step on from what is on screen when the king and rook stand where it starts and the engine's board has them where it ends.
+    if (
+      before !== null &&
+      move?.castle &&
+      game.positionId !== before.positionId &&
+      before.board[move.castle.kingFrom]?.[1] === 'K' &&
+      before.board[move.castle.rookFrom]?.[1] === 'R' &&
+      game.board[move.castle.kingTo]?.[1] === 'K' &&
+      game.board[move.castle.rookTo]?.[1] === 'R' &&
+      castle(move.castle, game)
+    ) {
+      return;
+    }
     const mover = move ? statues.get(move.from) : undefined;
     // Animate only a single step on from what is on screen.
     const continues =

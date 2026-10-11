@@ -7,6 +7,26 @@
 (defun make-move-array ()
   (make-array 256 :element-type 'fixnum :initial-element 0))
 
+(declaim (inline castle-path-clear-p))
+(defun castle-path-clear-p (b king-from king-to rook-from rook-to)
+  "Every square the king or the rook passes over or lands on is empty, the
+two of them aside. On one rank that is every square between the leftmost and
+the rightmost of the four."
+  (declare (type board-array b) (type fixnum king-from king-to rook-from rook-to))
+  (loop for sq from (min king-from king-to rook-from rook-to)
+          to (max king-from king-to rook-from rook-to)
+        always (or (= sq king-from) (= sq rook-from) (zerop (aref b sq)))))
+
+(defun castle-path-safe-p (p king-from king-to enemy)
+  "The king is not in check where it stands, and crosses no attacked square.
+The square it lands on is tested by MAKE-MOVE once the rook has moved, which
+is what catches an attack the rook was shielding it from."
+  (declare (type pos p) (type fixnum king-from king-to enemy))
+  (let ((step (cond ((> king-to king-from) 1) ((< king-to king-from) -1) (t 0))))
+    (loop for sq = king-from then (+ sq step)
+          do (when (square-attacked-p p sq enemy) (return nil))
+             (when (or (zerop step) (= (+ sq step) king-to)) (return t)))))
+
 (defun generate-moves (p moves &optional captures-only)
   "Fill MOVES with pseudo-legal moves for the side to move and return how many.
 With CAPTURES-ONLY, generate only captures and promotions (for quiescence)."
@@ -63,35 +83,30 @@ With CAPTURES-ONLY, generate only captures and promotions (for quiescence)."
                                    ((/= (signum target) side)
                                     (add (make-move-code sq to :capture t)))))))))
                    (when (and (= kind +king+) (not captures-only))
-                     (let ((rights (pos-castling p)) (enemy (- side)))
-                       (if (= side 1)
-                           (when (= sq 4)
-                             (when (and (logtest rights 1)
-                                        (zerop (aref b 5)) (zerop (aref b 6))
-                                        (= (aref b 7) +rook+)
-                                        (not (square-attacked-p p 4 enemy))
-                                        (not (square-attacked-p p 5 enemy)))
-                               (add (make-move-code 4 6 :castle t)))
-                             (when (and (logtest rights 2)
-                                        (zerop (aref b 3)) (zerop (aref b 2)) (zerop (aref b 1))
-                                        (= (aref b 0) +rook+)
-                                        (not (square-attacked-p p 4 enemy))
-                                        (not (square-attacked-p p 3 enemy)))
-                               (add (make-move-code 4 2 :castle t))))
-                           (when (= sq 116)
-                             (when (and (logtest rights 4)
-                                        (zerop (aref b 117)) (zerop (aref b 118))
-                                        (= (aref b 119) (- +rook+))
-                                        (not (square-attacked-p p 116 enemy))
-                                        (not (square-attacked-p p 117 enemy)))
-                               (add (make-move-code 116 118 :castle t)))
-                             (when (and (logtest rights 8)
-                                        (zerop (aref b 115)) (zerop (aref b 114))
-                                        (zerop (aref b 113))
-                                        (= (aref b 112) (- +rook+))
-                                        (not (square-attacked-p p 116 enemy))
-                                        (not (square-attacked-p p 115 enemy)))
-                               (add (make-move-code 116 114 :castle t))))))))
+                     ;; The king must be where it began, and so must the rook.
+                     ;; The king lands on the g or c file and the rook on f or
+                     ;; d, wherever they began: standard chess is the case
+                     ;; where that is e, h and a.
+                     (let ((rights (pos-castling p))
+                           (enemy (- side))
+                           (rooks (pos-castle-rooks p))
+                           (frc (pos-frc p)))
+                       (flet ((try (bit index king-to rook-to)
+                                (when (logtest rights bit)
+                                  (let ((rook-from (aref rooks index)))
+                                    (when (and (= (aref b rook-from) (* side +rook+))
+                                               (castle-path-clear-p b sq king-to rook-from rook-to)
+                                               (castle-path-safe-p p sq king-to enemy))
+                                      (add (make-move-code sq king-to
+                                                           :castle t
+                                                           :rook-file (and frc (sq-file rook-from)))))))))
+                         (if (= side 1)
+                             (when (= sq (pos-castle-wking p))
+                               (try 1 0 6 5)
+                               (try 2 1 2 3))
+                             (when (= sq (pos-castle-bking p))
+                               (try 4 2 118 117)
+                               (try 8 3 114 115)))))))
                   ;; ---- sliders
                   (t
                    (flet ((slide (offsets)

@@ -117,7 +117,9 @@ weak_square(Ctx, weak_square(Owner, Sq, Support)) :-
     opponent(Owner, _),
     is_weak_square(Ctx, Owner, Sq, Support).
 
-%   A castled-looking king (wing files, back rank) with pawns missing in front.
+%   A king on a wing file of its own back rank with pawns missing in front.
+%   It says where the king is and what cover it lacks, not how it got there:
+%   in Chess960 a king may start on such a file without having castled.
 king_shield(Ctx, king_shield(C, F/R, Missing)) :-
     piece(Ctx, C, king, F/R),
     rel_rank(C, R, 1),

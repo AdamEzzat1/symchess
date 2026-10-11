@@ -1,15 +1,15 @@
 {
   "run": {
-    "date": "2026-10-07 22:53 UTC",
+    "date": "2026-10-11 00:42 UTC",
     "command": "sbcl --script engine/tests/experiment.lisp ladder 1000",
-    "engine": "symchess 0.8.0",
+    "engine": "symchess 0.9.0",
     "lisp": "SBCL 2.6.9",
     "prolog": "SWI-Prolog 10.0.2",
     "machine": "Intel64 Family 6 Model 140 Stepping 2, GenuineIntel, Win32",
     "processors": 8,
-    "note": "Run alongside two other measuring runs on the same machine.",
-    "sourceDigest": "6fdb40c9d7c20306e9722f77538e2952",
-    "commit": "d6ac113",
+    "note": null,
+    "sourceDigest": "f5fdde1965feb561aedd9ad908bb4f51",
+    "commit": "4fb7d01",
     "uncommittedChanges": true
   },
   "configurations": [
@@ -57,10 +57,10 @@
       "baseline": "casual",
       "msPerMove": 1000,
       "games": 24,
-      "wins": 23,
-      "draws": 1,
+      "wins": 24,
+      "draws": 0,
       "losses": 0,
-      "points": 97.917
+      "points": 100.000
     },
     {
       "candidate": "club",
@@ -77,10 +77,10 @@
       "baseline": "club",
       "msPerMove": 1000,
       "games": 24,
-      "wins": 23,
-      "draws": 1,
+      "wins": 22,
+      "draws": 2,
       "losses": 0,
-      "points": 97.917
+      "points": 95.833
     }
   ]
 }

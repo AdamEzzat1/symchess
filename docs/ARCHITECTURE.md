@@ -182,7 +182,8 @@ are the documented upgrade path if speed ever becomes the bottleneck; nothing
 outside `board.lisp`/`movegen.lisp` depends on the representation.
 
 **Move representation.** One fixnum:
-`from(7) | to(7) | promo(3) | capture | double-push | en-passant | castle`.
+`from(7) | to(7) | promo(3) | capture | double-push | en-passant | castle | rook-file(4)`
+(the last only on a Chess960 castle; see section 17).
 Captured piece, castling rights, en-passant square, half-move clock and hash
 are saved on an undo stack indexed by ply; that stack doubles as the repetition
 history.
@@ -298,7 +299,7 @@ fork(Ctx, fork(C, T, From, Targets)) :-
 **Strategic motif rules** (`structure.pl`): `open_file`, `semi_open_file`,
 `passed_pawn`, `isolated_pawn`, `doubled_pawns`, `weak_square` (a central
 square on the owner's 3rd/4th rank that no owner pawn can ever attack and an
-enemy pawn already controls), `king_shield` (castled king missing pawns).
+enemy pawn already controls), `king_shield` (a king on a wing file of its back rank missing pawn cover).
 
 **Per-move motifs** (`moves.pl`) compare the root context with the after-move
 context Lisp supplied:
@@ -1101,6 +1102,74 @@ same mechanism: each step is a script of ordinary commands (`web/src/demo.ts`).
 `new_game { fen }` command.
 
 ---
+
+## 17. Chess960, the clock and the two-player mode (third pass)
+
+**Castling is one rule, with the standard game as a case of it.** A position
+carries where each king and each castling rook began (`castle-wking`,
+`castle-bking`, `castle-rooks`) and a table of the rights each square takes
+away (`castle-mask`). Standard positions share one set of these tables;
+a Chess960 position whose kings or rooks begin elsewhere gets its own, built
+when its FEN is read, and is marked `frc`. The move generator has one castling
+routine: the king must be on its start square and the rook on its own, every
+square between the leftmost and rightmost of the four squares involved must
+be empty apart from those two pieces, and the king may not stand on or cross
+an attacked square. The square it lands on is tested by `make-move` after the
+rook has moved, which is what catches an attack the rook had been shielding.
+There is no second move generator and no Chess960 switch in the search.
+
+**A castle is still the king's from and to squares plus the castle flag.**
+The plan for this pass first said to encode it as "king takes own rook". That
+was not done, because it would have changed the code of every standard
+castling move, and with it move ordering and the recorded search results. The
+flag already tells a castle from an ordinary king move to the same square, and
+from a king that castles without moving. What a Chess960 castle needs in
+addition is a way to be *written* unambiguously, so such a move also carries
+the file its rook starts on, and `move-uci` writes it as the king's square and
+then the rook's (`f1h1`). Standard castles carry nothing extra and are written
+`e1g1` as before.
+
+**`make-move` lifts both pieces before setting either down**, and `unmake-move`
+does the same in reverse, because in Chess960 one may land where the other
+stood and the king may not move at all. The hash is the same four XORs in a
+different order, so standard positions hash exactly as they did.
+
+**Proof that standard chess did not change.** Fourteen standard positions were
+searched to depth 6 before and after: best move, score and node count are
+identical on all fourteen, as are their move counts to depth 3 and the FEN
+written back. The existing reference counts still pass.
+
+**Proof that Chess960 is right.** Six published Chess960 reference positions
+match their published move counts to depth 5 (up to 34 million positions
+each); the test suite checks them to depth 4. The same counts were reproduced
+to depth 4 by a separate counter written from the rules in Python that shares
+no code with the engine. All 960 start positions are generated and checked
+(distinct, bishops on opposite colours, king between the rooks; 0, 518 and 959
+are the known ones), and 162 of them allow castling on the first move, which
+an independent count confirms.
+
+**FEN.** `K Q k q` are read as they always were unless the game is Chess960,
+when they mean the outermost rook on that side of the king (X-FEN). A file
+letter (`HAha`, Shredder-FEN) names the rook's file and is read that way
+always. The engine writes file letters only for positions where the kings or
+rooks do not start in their standard places, so every standard FEN is
+unchanged.
+
+**Prolog** is given a Chess960 castle under the king's own two squares, since
+it reads the first two squares of a move's name as where a piece left and
+where it arrived; the name is translated back before anything else sees it.
+The `king_shield` rule says where a king is and what pawn cover it lacks. Its
+comment used to call that king "castled-looking"; it never asserted that the
+king had castled, and the comment now says so.
+
+**The clock** is the engine's. A game has a starting time for each side, an
+amount per move, and one of three methods (increment, delay, Bronstein),
+each a few lines in `clock-on-move` and `clock-remaining`. Tests hand the
+clock its time (`*clock-now*`), so every rule is checked to the millisecond
+without waiting. The engine's own thinking time is `clock-budget`.
+
+**The two-player mode** (`local`) is a game in which `engine-to-move-p` is
+never true and no worker thread is started while it is active.
 
 ## Appendix — Internal Critique Loop
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatClock } from '../geometry';
-import type { ClientCommand, Color, GameState, Level } from '../protocol';
+import type { ClientCommand, Color, GameState, Level, TimeMethod, Variant } from '../protocol';
 import { LAYERS, type LayerId } from '../selectViz';
 import { styleSpec } from './Overlays';
 import { Icon, type IconName } from './icons';
@@ -40,13 +40,18 @@ export function PlayerBar({ game, color, receivedAt }: PlayerBarProps) {
   // The engine's snapshot is the truth; between snapshots we only subtract
   // locally elapsed time so the display keeps moving.
   const snapshot = color === 'white' ? clocks.whiteMs : clocks.blackMs;
-  const shown = running ? snapshot - (now - receivedAt) : snapshot;
+  const elapsed = running ? now - receivedAt : 0;
+  // Under a delay the main time waits until the delay is used up.
+  const delayAtSnapshot = running ? (clocks.delayLeftMs ?? 0) : 0;
+  const delayShown = Math.max(0, delayAtSnapshot - elapsed);
+  const shown = snapshot - Math.max(0, elapsed - delayAtSnapshot);
+  const low = shown < 10000;
 
   const isEngine = settings.mode === 'play' && settings.humanColor !== color;
   const side = color === 'white' ? 'White' : 'Black';
   const level = LEVELS.find((l) => l.id === settings.level);
   const name =
-    settings.mode === 'analysis' ? side : isEngine ? `SymChess${level ? ` · ${level.label}` : ''}` : 'You';
+    settings.mode !== 'play' ? side : isEngine ? `SymChess${level ? ` · ${level.label}` : ''}` : 'You';
   const captured = [...game.captured[color]].sort(
     (a, b) => CAPTURE_ORDER.indexOf(a) - CAPTURE_ORDER.indexOf(b),
   );
@@ -65,8 +70,18 @@ export function PlayerBar({ game, color, receivedAt }: PlayerBarProps) {
           <PieceIcon key={i} code={`${theirs}${p.toUpperCase()}`} size={17} />
         ))}
       </span>
+      {clocks.enabled && delayShown > 0 && (
+        <span className="clock-delay" title="The delay: the clock does not run until this is used up">
+          wait {(delayShown / 1000).toFixed(1)}
+        </span>
+      )}
       {clocks.enabled && (
-        <span className={`clock${running ? ' clock-running' : ''}${shown < 20000 ? ' clock-low' : ''}`}>
+        <span
+          className={`clock${running ? ' clock-running' : ''}${low ? ' clock-low' : ''}`}
+          aria-label={`${side} has ${formatClock(shown)}${low ? ', low on time' : ''}`}
+        >
+          {/* Low time is marked with a sign as well as the colour. */}
+          {low && <span className="clock-low-mark" aria-hidden="true">!</span>}
           {formatClock(shown)}
         </span>
       )}
@@ -96,8 +111,21 @@ const STATUS_TEXT: Record<string, string> = {
   draw_50: 'Draw by the fifty-move rule',
   draw_material: 'Draw: insufficient material',
   timeout: 'Out of time',
+  draw_timeout: 'Draw: out of time, but the other side could not mate',
+  draw_agreement: 'Draw by agreement',
   resigned: 'Resignation',
 };
+
+/** Which game this is, when it is not the standard one. The number can be typed back in to play the same position. */
+export function VariantNote({ game }: { game: GameState }) {
+  if (game.settings.variant !== 'chess960') return null;
+  const n = game.settings.startPosition;
+  return (
+    <p className="variant-note">
+      Chess960{n !== null ? <> · position <strong>{n}</strong></> : ' · a position of your own'}
+    </p>
+  );
+}
 
 export function StatusBanner({ game }: { game: GameState }) {
   if (game.status === 'active') return null;
@@ -231,13 +259,90 @@ export function DisplayRail({ options, onToggle }: DisplayRailProps) {
   );
 }
 
-const TIME_CONTROLS: { label: string; baseMs: number | null; incrementMs: number }[] = [
-  { label: 'No clock', baseMs: null, incrementMs: 0 },
-  { label: '1 min', baseMs: 60_000, incrementMs: 0 },
-  { label: '3 | 2', baseMs: 180_000, incrementMs: 2000 },
-  { label: '5 min', baseMs: 300_000, incrementMs: 0 },
-  { label: '10 | 5', baseMs: 600_000, incrementMs: 5000 },
+interface TimePreset {
+  label: string;
+  baseMs: number;
+  /** Added (or waited) per move. */
+  stepMs: number;
+}
+
+const preset = (minutes: number, seconds: number): TimePreset => ({
+  label: seconds === 0 ? `${minutes} min` : `${minutes} | ${seconds}`,
+  baseMs: minutes * 60_000,
+  stepMs: seconds * 1000,
+});
+
+/** The usual names for how long a game is. "3 | 2" is three minutes each plus two seconds a move. */
+export const TIME_GROUPS: { kind: string; presets: TimePreset[] }[] = [
+  { kind: 'Bullet', presets: [preset(1, 0), preset(2, 1)] },
+  { kind: 'Blitz', presets: [preset(3, 0), preset(3, 2), preset(5, 0), preset(5, 3)] },
+  { kind: 'Rapid', presets: [preset(10, 0), preset(10, 5), preset(15, 10)] },
+  { kind: 'Classical', presets: [preset(30, 0), preset(30, 20)] },
 ];
+
+const TIME_METHODS: { id: TimeMethod; label: string; hint: string }[] = [
+  { id: 'increment', label: 'Added each move', hint: 'The seconds are added to your clock after every move.' },
+  { id: 'delay', label: 'Delay', hint: 'Your clock waits that many seconds before it starts to run. Nothing is added.' },
+  { id: 'bronstein', label: 'Bronstein', hint: 'Your clock runs at once; the time you used is given back after the move, up to that many seconds.' },
+];
+
+const presetKey = (p: TimePreset) => `${p.baseMs}:${p.stepMs}`;
+
+/** What the clock picker holds: no clock, one of the presets (by key), or a clock of the user's own. */
+export interface ClockChoice {
+  choice: string;
+  method: TimeMethod;
+  minutes: number;
+  seconds: number;
+  /** Black's minutes when they differ from White's; null for the same. */
+  blackMinutes: number | null;
+}
+
+/** The command that starts a game. A Chess960 number outside 0 to 959, or none, asks for any position. */
+export function newGameCommand(
+  humanColor: Color,
+  mode: GameState['settings']['mode'],
+  variant: Variant,
+  startText: string,
+): Extract<ClientCommand, { type: 'new_game' }> {
+  if (variant !== 'chess960') return { type: 'new_game', humanColor, mode };
+  const n = startText.trim() === '' ? NaN : Number(startText);
+  const numbered = Number.isInteger(n) && n >= 0 && n <= 959;
+  return { type: 'new_game', humanColor, mode, variant: 'chess960', ...(numbered ? { startPosition: n } : {}) };
+}
+
+/** The picker's starting state, read from the clock the engine reports. */
+export function clockChoiceFrom(clocks: GameState['clocks']): ClockChoice {
+  const base = clocks.whiteBaseMs ?? 300_000;
+  const uneven = clocks.blackBaseMs !== null && clocks.blackBaseMs !== clocks.whiteBaseMs;
+  const key = `${base}:${clocks.incrementMs}`;
+  const known = TIME_GROUPS.some((g) => g.presets.some((p) => presetKey(p) === key));
+  return {
+    choice: !clocks.enabled ? 'none' : known && !uneven ? key : 'custom',
+    method: clocks.method,
+    minutes: Math.max(1, Math.round(base / 60_000)),
+    seconds: Math.round(clocks.incrementMs / 1000),
+    blackMinutes: uneven ? Math.max(1, Math.round((clocks.blackBaseMs ?? base) / 60_000)) : null,
+  };
+}
+
+/** The command that asks the engine for the picked clock. The engine clamps what it will not allow. */
+export function timeControlCommand(c: ClockChoice): Extract<ClientCommand, { type: 'set_time_control' }> {
+  if (c.choice === 'none') return { type: 'set_time_control', baseMs: null };
+  if (c.choice !== 'custom') {
+    const [baseMs, stepMs] = c.choice.split(':').map(Number) as [number, number];
+    return { type: 'set_time_control', baseMs, incrementMs: stepMs, method: stepMs > 0 ? c.method : 'increment' };
+  }
+  const baseMs = Math.max(1, c.minutes) * 60_000;
+  const stepMs = Math.max(0, c.seconds) * 1000;
+  return {
+    type: 'set_time_control',
+    baseMs,
+    incrementMs: stepMs,
+    method: stepMs > 0 ? c.method : 'increment',
+    ...(c.blackMinutes !== null && c.blackMinutes * 60_000 !== baseMs ? { blackBaseMs: Math.max(1, c.blackMinutes) * 60_000 } : {}),
+  };
+}
 
 /**
  * Presets the server allows, plus the engine's actual value, so the control
@@ -285,7 +390,15 @@ export function ResetGame({ game, disabled, send }: ResetProps) {
       return;
     }
     setArmed(false);
-    send({ type: 'new_game', humanColor: game.settings.humanColor, mode: game.settings.mode });
+    // The same game again: in Chess960 that is the same start position, not a fresh deal.
+    send({
+      type: 'new_game',
+      humanColor: game.settings.humanColor,
+      mode: game.settings.mode,
+      ...(game.settings.variant === 'chess960'
+        ? { variant: 'chess960' as const, ...(game.settings.startPosition !== null ? { startPosition: game.settings.startPosition } : {}) }
+        : {}),
+    });
   };
   return (
     <section className="rail-section" aria-label="Reset the game">
@@ -331,45 +444,133 @@ export function OpponentRail({ game, disabled, send, maxDepth, maxMoveTimeMs }: 
 export function Controls({ game, disabled, onFlip, send, maxDepth, maxMoveTimeMs }: ControlsProps) {
   const { settings, clocks } = game;
   const [side, setSide] = useState<Color>(settings.humanColor);
-  const [timeIndex, setTimeIndex] = useState(() =>
-    Math.max(
-      0,
-      TIME_CONTROLS.findIndex((t) =>
-        clocks.enabled ? t.baseMs !== null && t.incrementMs === clocks.incrementMs : t.baseMs === null,
-      ),
-    ),
-  );
+  const [clock, setClock] = useState<ClockChoice>(() => clockChoiceFrom(clocks));
+  const stepped = clock.choice === 'custom' ? clock.seconds > 0 : clock.choice !== 'none' && !clock.choice.endsWith(':0');
+  const number = (text: string, low: number, high: number) => Math.min(high, Math.max(low, Math.round(Number(text) || 0)));
+  const local = settings.mode === 'local';
+
+  const [variant, setVariant] = useState<Variant>(settings.variant);
+  // Blank means "deal me any of the 960".
+  const [startText, setStartText] = useState('');
 
   const newGame = () => {
-    const tc = TIME_CONTROLS[timeIndex]!;
-    send({ type: 'set_time_control', baseMs: tc.baseMs, incrementMs: tc.incrementMs });
-    send({ type: 'new_game', humanColor: side, mode: settings.mode });
+    send(timeControlCommand(clock));
+    send(newGameCommand(side, settings.mode, variant, startText));
   };
 
   return (
-    <details className="rail-section game-controls">
+    <details className="rail-section game-controls" open>
       <summary className="rail-title">Game</summary>
       <div className="controls">
       <button type="button" className="btn btn-primary" onClick={newGame} disabled={disabled}>
         New game
       </button>
+      {settings.mode === 'play' && (
+        <label className="field">
+          <span>Play as</span>
+          <select value={side} onChange={(e) => setSide(e.target.value as Color)} disabled={disabled}>
+            <option value="white">White</option>
+            <option value="black">Black</option>
+          </select>
+        </label>
+      )}
       <label className="field">
-        <span>Play as</span>
-        <select value={side} onChange={(e) => setSide(e.target.value as Color)} disabled={disabled}>
-          <option value="white">White</option>
-          <option value="black">Black</option>
+        <span>Starting position</span>
+        <select value={variant} onChange={(e) => setVariant(e.target.value as Variant)} disabled={disabled}>
+          <option value="standard">Standard</option>
+          <option value="chess960">Chess960</option>
         </select>
       </label>
+      {variant === 'chess960' && (
+        <>
+          <label className="field">
+            <span>Position number</span>
+            <input
+              type="number"
+              min={0}
+              max={959}
+              placeholder="any"
+              value={startText}
+              onChange={(e) => setStartText(e.target.value)}
+              disabled={disabled}
+            />
+          </label>
+          <p className="field-hint">
+            The pieces behind the pawns are shuffled, one of 960 ways (0 to 959; leave blank for any). To castle, click
+            your king and then the rook: they finish where they would in the standard game.
+          </p>
+        </>
+      )}
       <label className="field">
         <span>Clock</span>
-        <select value={timeIndex} onChange={(e) => setTimeIndex(Number(e.target.value))} disabled={disabled}>
-          {TIME_CONTROLS.map((t, i) => (
-            <option key={t.label} value={i}>
-              {t.label}
-            </option>
+        <select value={clock.choice} onChange={(e) => setClock({ ...clock, choice: e.target.value })} disabled={disabled}>
+          <option value="none">No clock</option>
+          {TIME_GROUPS.map((group) => (
+            <optgroup key={group.kind} label={group.kind}>
+              {group.presets.map((p) => (
+                <option key={presetKey(p)} value={presetKey(p)}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
           ))}
+          <option value="custom">Your own…</option>
         </select>
       </label>
+      {clock.choice === 'custom' && (
+        <>
+          <label className="field">
+            <span>Minutes each</span>
+            <input
+              type="number"
+              min={1}
+              max={180}
+              value={clock.minutes}
+              onChange={(e) => setClock({ ...clock, minutes: number(e.target.value, 1, 180) })}
+              disabled={disabled}
+            />
+          </label>
+          <label className="field">
+            <span>Seconds a move</span>
+            <input
+              type="number"
+              min={0}
+              max={180}
+              value={clock.seconds}
+              onChange={(e) => setClock({ ...clock, seconds: number(e.target.value, 0, 180) })}
+              disabled={disabled}
+            />
+          </label>
+          <label className="field">
+            <span>Black's minutes</span>
+            <input
+              type="number"
+              min={1}
+              max={180}
+              placeholder="same"
+              value={clock.blackMinutes ?? ''}
+              onChange={(e) => setClock({ ...clock, blackMinutes: e.target.value === '' ? null : number(e.target.value, 1, 180) })}
+              disabled={disabled}
+            />
+          </label>
+        </>
+      )}
+      {stepped && (
+        <>
+          <label className="field">
+            <span>Those seconds are</span>
+            <select value={clock.method} onChange={(e) => setClock({ ...clock, method: e.target.value as TimeMethod })} disabled={disabled}>
+              {TIME_METHODS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="field-hint">{TIME_METHODS.find((m) => m.id === clock.method)?.hint}</p>
+        </>
+      )}
+      <p className="field-hint">The clock takes effect when you start a new game.</p>
       <label className="field">
         <span>Depth</span>
         <select
@@ -403,7 +604,8 @@ export function Controls({ game, disabled, onFlip, send, maxDepth, maxMoveTimeMs
           type="button"
           className="btn"
           onClick={() => send({ type: 'undo_move' })}
-          disabled={disabled || game.history.length === 0}
+          disabled={disabled || game.history.length === 0 || (clocks.enabled && settings.mode === 'play')}
+          title={clocks.enabled && settings.mode === 'play' ? 'Moves stand in a timed game against the engine' : undefined}
         >
           Take back
         </button>
@@ -413,11 +615,16 @@ export function Controls({ game, disabled, onFlip, send, maxDepth, maxMoveTimeMs
         <button
           type="button"
           className="btn"
-          onClick={() => send({ type: 'resign' })}
-          disabled={disabled || game.status !== 'active' || settings.mode !== 'play'}
+          onClick={() => send(local ? { type: 'resign', side: game.turn } : { type: 'resign' })}
+          disabled={disabled || game.status !== 'active' || settings.mode === 'analysis'}
         >
-          Resign
+          {local ? `${game.turn === 'white' ? 'White' : 'Black'} resigns` : 'Resign'}
         </button>
+        {local && (
+          <button type="button" className="btn" onClick={() => send({ type: 'agree_draw' })} disabled={disabled || game.status !== 'active'}>
+            Agree a draw
+          </button>
+        )}
       </div>
       </div>
     </details>

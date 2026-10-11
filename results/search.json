@@ -1,15 +1,15 @@
 {
   "run": {
-    "date": "2026-10-07 23:03 UTC",
+    "date": "2026-10-11 01:05 UTC",
     "command": "sbcl --script engine/tests/experiment.lisp",
-    "engine": "symchess 0.8.0",
+    "engine": "symchess 0.9.0",
     "lisp": "SBCL 2.6.9",
     "prolog": "SWI-Prolog 10.0.2",
     "machine": "Intel64 Family 6 Model 140 Stepping 2, GenuineIntel, Win32",
     "processors": 8,
-    "note": "Run alongside other measuring runs on the same machine; the time columns are unreliable, the position counts are exact.",
-    "sourceDigest": "6fdb40c9d7c20306e9722f77538e2952",
-    "commit": "d6ac113",
+    "note": null,
+    "sourceDigest": "f5fdde1965feb561aedd9ad908bb4f51",
+    "commit": "4fb7d01",
     "uncommittedChanges": true
   },
   "configurations": [
@@ -204,7 +204,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 2353926,
-        "searchMs": 8650,
+        "searchMs": 4517,
         "prologMs": null,
         "moves": ["b1c3","b1c3","d2d4","d5e6","d5c7","d2d4","d4d6","b1c3","c4d5","f1b5","g1f3","b1c3","d2d4","d2d4","b1c3","e2e3","b1c3","g1f3","b1c3"]
       },
@@ -213,7 +213,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 2356883,
-        "searchMs": 13137,
+        "searchMs": 6961,
         "prologMs": null,
         "moves": ["b1c3","b1c3","d2d4","d5e6","d5c7","d2d4","d4d6","b1c3","c4d5","f1b5","g1f3","b1c3","d2d4","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -222,7 +222,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 1823471,
-        "searchMs": 5721,
+        "searchMs": 5734,
         "prologMs": null,
         "moves": ["b1c3","b1c3","d2d4","d5e6","d5c7","d2d4","d4d6","b1c3","c4d5","f1b5","g1f3","b1c3","d2d4","d2d4","b1c3","e2e3","b1c3","g1f3","b1c3"]
       },
@@ -231,7 +231,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 639696,
-        "searchMs": 2129,
+        "searchMs": 1863,
         "prologMs": null,
         "moves": ["b1c3","b1c3","b5c6","d5e6","d5c7","b1c3","g2f3","b1c3","c4d5","b1c3","g1f3","b1c3","g1f3","d2d4","b1c3","e2e3","b1c3","g1f3","b1c3"]
       },
@@ -240,7 +240,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 2369802,
-        "searchMs": 7049,
+        "searchMs": 4836,
         "prologMs": null,
         "moves": ["b1c3","b1c3","d2d4","d5e6","d5c7","d2d4","d4d6","b1c3","c4d5","f1b5","g1f3","b1c3","d2d4","d2d4","b1c3","e2e3","b1c3","g1f3","b1c3"]
       },
@@ -249,7 +249,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 2076763,
-        "searchMs": 7302,
+        "searchMs": 4056,
         "prologMs": null,
         "moves": ["b1c3","b1c3","d2d4","d5e6","d5c7","d2d4","d4d6","b1c3","c4d5","f1b5","g1f3","b1c3","d2d4","d2d4","b1c3","e2e3","b1c3","g1f3","b1c3"]
       },
@@ -258,7 +258,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 477061,
-        "searchMs": 3512,
+        "searchMs": 1979,
         "prologMs": null,
         "moves": ["g1f3","b1c3","d2d4","d5e6","d5c7","b1c3","g2f3","b1c3","c4d5","f1b5","g1f3","b1c3","g1f3","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -267,7 +267,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 513931,
-        "searchMs": 3683,
+        "searchMs": 2193,
         "prologMs": null,
         "moves": ["g1f3","b1c3","d2d4","e2a6","d5c7","d2d4","g2f3","d2d4","c4d5","f1b5","g1f3","b1c3","g1f3","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -276,7 +276,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 383249,
-        "searchMs": 1879,
+        "searchMs": 1001,
         "prologMs": null,
         "moves": ["g1f3","b1c3","d2d4","d5e6","d5c7","b1c3","g2f3","d2d4","c4d5","f1b5","g1f3","b1c3","g1f3","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -285,7 +285,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 415187,
-        "searchMs": 2072,
+        "searchMs": 1622,
         "prologMs": null,
         "moves": ["g1f3","b1c3","d2d4","d5e6","d5c7","d2d4","g2f3","d2d4","c4d5","f1b5","g1f3","b1c3","g1f3","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -294,7 +294,7 @@
         "depth": 6,
         "positions": 19,
         "nodes": 415187,
-        "searchMs": 2430,
+        "searchMs": 1767,
         "prologMs": null,
         "moves": ["g1f3","b1c3","d2d4","d5e6","d5c7","d2d4","g2f3","d2d4","c4d5","f1b5","g1f3","b1c3","g1f3","d2d4","b1c3","b1c3","b1c3","g1f3","g1f3"]
       },
@@ -303,8 +303,8 @@
         "depth": 6,
         "positions": 19,
         "nodes": 405327,
-        "searchMs": 2628,
-        "prologMs": 2584,
+        "searchMs": 1718,
+        "prologMs": 2110,
         "moves": ["g1f3","b1c3","d2d4","d5e6","d5c7","d2d4","g2f3","d2d4","c4d5","f1b5","g1f3","e4e5","g1f3","d2d4","e4e5","b1c3","b1c3","b1c3","g1f3"]
       }
     ]

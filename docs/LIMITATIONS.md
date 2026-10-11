@@ -4,7 +4,29 @@ Every limit recorded across milestones 1 to 9, with where it stands now. This is
 
 Status words: **closed** (fixed and tested), **improved** (better, still a limit), **open** (known, not addressed), **accepted** (a boundary of the project, not a defect), **deferred** (worth doing, not done here, with the reason).
 
-Figures are from `results/*.json` (sources `6fdb40c9`, recorded 2026-10-07) unless a row says it is from an earlier recording. `sbcl --script engine/tests/experiment.lisp verify` checks that those files were made by the sources in the repository.
+Figures are from `results/*.json` (sources `f5fdde19`, recorded 2026-10-10 and 11 UTC, engine 0.9.0) unless a row says it is from an earlier recording. `sbcl --script engine/tests/experiment.lisp verify` checks that those files were made by the sources in the repository.
+
+## Clocks, Chess960 and the two-player mode (engine 0.9.0)
+
+What was added, what was measured, and what was not.
+
+| Item | Status | Detail |
+|---|---|---|
+| Standard chess unchanged by the castling rewrite | closed | Depth-6 search on 14 standard positions gives the same move, score and node count before and after; reference move counts unchanged. |
+| Chess960 move generation | closed | Six published reference positions match to depth 5; reproduced to depth 4 by an independent counter in Python. 162 start positions allow castling at move one, confirmed independently. |
+| Chess960 evaluation and openings | accepted | The evaluation is the standard one. Nothing is tuned for Chess960 and there is no opening knowledge for it. Strength in Chess960 was not measured. |
+| Castling in Chess960 is king-then-rook only | accepted | The king's landing square can be an ordinary king move or the king's own square, so it is not offered as a way to castle. Dragging the king onto the rook works; dragging it two squares does not. |
+| Writing PGN | open | The engine reads PGN (and honours a Chess960 `Variant` tag with `SetUp` and `FEN`) but does not write it, for any variant. |
+| Timeout with insufficient material | improved | A draw when the side with time left has a bare king or a king and one minor piece. The full rule asks whether any legal series of moves could mate; a lone knight can mate a king boxed in by its own men, and that case is called a draw here. |
+| Bullet against the engine on the free host | open | Not measured on the host. Locally the engine answers a one-minute game in well under a second a move. The host has a tenth of a processor, where Prolog alone took about ten times as long in earlier measurements; the engine now skips Prolog when its clock cannot afford it and says so, but whether it then keeps up in a one-minute game there is untested. |
+| Network delay on the clock | accepted | The engine times a move from when it sent the position to when the reply arrives. Delay on the line is charged to the player. There are no premoves. |
+| Take back in timed games against the engine | accepted | Refused. In the two-player mode it is allowed and the clock keeps running. |
+| Long thinks on the hosted server | open | The hosted server frees a seat after 15 minutes with no command from the browser. In a long game a player who thinks that long over one move is disconnected and the game is lost with the seat. Not changed in this pass. |
+| Multi-stage controls, hourglass, armageddon | deferred | Not implemented. |
+| Two players on two devices | deferred | Not implemented; it needs shared rooms. The two-player mode is one screen. |
+| Other variants | deferred | Only standard chess and Chess960. |
+| Turning the board in the two-player mode | improved | It waits for the move to finish playing (about two and a half seconds on the 3D board, to cover a capture), not for the animation's actual end. |
+| Browser checks | improved | Played through the real page in a headless browser on the 2D board: a two-player game with a delay clock, a resignation and an agreed draw; a one-minute game against the engine to a real flag fall; a clock of the user's own with different times; dealing, resetting and re-dealing Chess960 positions; four kinds of Chess960 castle and the king step beside one. On the 3D board: the four castles. Not played on the 3D board: a full timed game, and the two-player mode. Not played anywhere: Bronstein and delay games to a flag fall (their arithmetic is covered by engine tests with a set clock). |
 
 ## The pass after: 3D reasoning, rule correctness, search (engine 0.8.0)
 
@@ -28,12 +50,12 @@ Three standard changes, each behind a switch so the engine as it was at 0.7.0 ca
 
 | Match | Time per move | Games | Won | Drawn | Lost | Points |
 | --- | --- | --- | --- | --- | --- | --- |
-| new against v07 | 100 ms | 48 | 23 | 10 | 15 | 58.3% |
-| new against v07 | 300 ms | 48 | 25 | 13 | 10 | 65.6% |
+| new against v07 | 100 ms | 48 | 21 | 13 | 14 | 57.3% |
+| new against v07 | 300 ms | 48 | 21 | 12 | 15 | 56.3% |
 
-Together that is 59.5 points from 96 games (62.0%). **What this supports:** the new search does less work for the same depth, plays the labelled moves as well as before, and probably beats its earlier self: 62.0% over 96 games is about two and a half standard errors above an even score. **What it does not support:** how much stronger, or stronger against anything else. Each half alone is 48 games, where a result has to be about fifteen points from 50% to show anything; the opponent is the engine's own earlier self; and the runs shared the machine with two other measuring runs. No Elo figure is claimed.
+Together that is 54.5 points from 96 games (56.8%), about one and a half standard errors above an even score. The recording before this one (engine 0.8.0) gave 59.5 from 96 (62.0%). The search did not change between the two recordings: every position count in the table above is the same in both. So the difference between 62.0% and 56.8% is what 96 games leave unsettled, and the two can be read together: 114 points from 192 games (59.4%), about three standard errors above even. **What this supports:** the new search does less work for the same depth, plays the labelled moves as well as before, and probably beats its earlier self. **What it does not support:** how much stronger, or stronger against anything else. Each half alone is 48 games, where a result has to be about fifteen points from 50% to show anything; the opponent is the engine's own earlier self; and the earlier of the two recordings shared the machine with two other measuring runs. No Elo figure is claimed.
 
-The standard 24-game matches were re-recorded in the same session and show how little 24 games settle: the full engine against the first engine scored 56.2% this time and 66.7% last time, and the hints scored 8.3% with three runs competing for the processor (Prolog's time is counted against the side that asks it).
+The standard 24-game matches were re-recorded in the same session and show how little 24 games settle: the full engine against the first engine scored 75.0% this time, 56.2% the time before and 66.7% before that. The hints scored 18.8% this time, with the machine otherwise idle, and 8.3% the time before with three runs competing for the processor (Prolog's time is counted against the side that asks it).
 
 Not done: evaluation tuning, an opening book, tablebases, an outside-engine match, a sequential test. The evaluation was read and left alone; a change to it needs many more games than were played here to justify.
 
@@ -74,7 +96,7 @@ Not measured: frame rate, and behaviour on a phone. Each statue is now a handful
 
 ### What not to overclaim
 
-- Not "much stronger" and no rating: "does less work for the same depth, and scored 62.0% over 96 games against its earlier self".
+- Not "much stronger" and no rating: "does less work for the same depth, and scored 56.8% over 96 games against its earlier self (62.0% in the recording before)".
 - Not "Prolog checks legality": Prolog checks three claims against moves Lisp generated, for the side to move.
 - Not "3D analysis board": one selected fact at a time, plus the best move.
 
@@ -109,7 +131,7 @@ How each limit was judged before anything was changed. Severity is about whether
 
 | Limit | Status | Now |
 | --- | --- | --- |
-| Gain over the first engine is modest | accepted | 62.0% over 96 games (earlier, by hand); 66.7% over 24 in the previous recording and 56.2% over 24 in this one, which shows how little 24 games settle. No Elo figure is claimed |
+| Gain over the first engine is modest | accepted | 62.0% over 96 games (earlier, by hand); over 24 games, 66.7%, 56.2% and 75.0% in the last three recordings, which shows how little 24 games settle. No Elo figure is claimed |
 | Slower per position because the evaluation does more | accepted | It reaches depth 6 in a fifth of the positions; that is the trade |
 | Single features cannot be ranked | open | 24 games each, recorded. The only way to rank them is a sequential test over thousands of games (see `RESEARCH_NOTES.md`, section 1) |
 | No dedicated tactical suite | closed | The 36 labelled-move positions run inside the engine tests; the full engine at depth 6 must solve all but one named miss. It guards against regressions and supports no strength claim |
@@ -128,11 +150,11 @@ How each limit was judged before anything was changed. Severity is about whether
 | Match | Games | Won | Drawn | Lost | Points |
 | --- | --- | --- | --- | --- | --- |
 | casual against novice | 24 | 24 | 0 | 0 | 100.0% |
-| club against casual | 24 | 23 | 1 | 0 | 97.9% |
+| club against casual | 24 | 24 | 0 | 0 | 100.0% |
 | club against novice | 24 | 24 | 0 | 0 | 100.0% |
-| expert against club | 24 | 23 | 1 | 0 | 97.9% |
+| expert against club | 24 | 22 | 2 | 0 | 95.8% |
 
-Casual beats Novice every game and loses to Club almost every game. So the ladder has four rungs and no gentle step. Narrowing the gaps would mean tuning depth and margin against measured matches, which is a small project of its own.
+Casual beats Novice every game and loses to Club every game. So the ladder has four rungs and no gentle step. Narrowing the gaps would mean tuning depth and margin against measured matches, which is a small project of its own.
 
 ## Milestone 3: Prolog reasoning
 

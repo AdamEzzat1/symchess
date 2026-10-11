@@ -18,19 +18,21 @@
     (when start (push (subseq line start) words))
     (nreverse words)))
 
-(defun uci-position (words)
+(defun uci-position (words &optional chess960)
   "The position a `position` command describes, or NIL if it cannot be read.
-A move that is not legal ends the list there: the moves before it stand."
+A move that is not legal ends the list there: the moves before it stand.
+With CHESS960 the FEN and the castling moves are read the Chess960 way."
   (let* ((moves-at (position "moves" words :test #'string=))
          (setup (subseq words 0 moves-at))
          (p (cond ((equal (first setup) "startpos") (pos-from-fen +start-fen+))
                   ((equal (first setup) "fen")
-                   (handler-case (pos-from-fen (format nil "~{~A~^ ~}" (rest setup)))
+                   (handler-case (pos-from-fen (format nil "~{~A~^ ~}" (rest setup))
+                                               :chess960 chess960)
                      (error () nil)))
                   (t nil))))
     (when p
       (dolist (text (and moves-at (subseq words (1+ moves-at))))
-        (let ((m (parse-uci-move p text)))
+        (let ((m (if chess960 (parse-uci-move-960 p text) (parse-uci-move p text))))
           (unless m (return))
           (make-move p m)))
       p)))
@@ -60,8 +62,11 @@ in a match, and claims nothing more."
         (lock (sb-thread:make-mutex :name "uci-out"))
         (stop (list nil))
         (worker nil)
-        (unbounded nil))
-    (labels ((say (control &rest args)
+        (unbounded nil)
+        (chess960 nil))
+    (labels ((write-move (root m)
+               (if chess960 (move-uci-960 root m) (move-uci m)))
+             (say (control &rest args)
                (sb-thread:with-mutex (lock)
                  (apply #'format out control args)
                  (terpri out)
@@ -108,11 +113,12 @@ in a match, and claims nothing more."
                                            (uci-score (search-result-score r))
                                            (search-result-nodes r)
                                            (search-result-time-ms r)
-                                           (mapcar #'move-uci (search-result-pv r))))))
+                                           (mapcar (lambda (m) (write-move root m))
+                                                   (search-result-pv r))))))
                                  (best (or (search-result-best-move result)
                                            ;; Stopped before one depth finished.
                                            (first (legal-moves root)))))
-                            (say "bestmove ~A" (if best (move-uci best) "0000"))))
+                            (say "bestmove ~A" (if best (write-move root best) "0000"))))
                         :name "uci-search")))))
       (loop for line = (read-line in nil nil)
             while line
@@ -123,7 +129,13 @@ in a match, and claims nothing more."
                    ((string= command "uci")
                     (say "id name SymChess")
                     (say "id author Adam Ezzat")
+                    (say "option name UCI_Chess960 type check default false")
                     (say "uciok"))
+                   ((string= command "setoption")
+                    ;; setoption name UCI_Chess960 value true
+                    (if (and (equalp (third words) "UCI_Chess960") (fifth words))
+                        (setf chess960 (equalp (fifth words) "true"))
+                        (say "info string unknown option")))
                    ((string= command "isready") (say "readyok"))
                    ((string= command "ucinewgame")
                     (halt)
@@ -131,7 +143,7 @@ in a match, and claims nothing more."
                     (setf p (pos-from-fen +start-fen+)))
                    ((string= command "position")
                     (halt)
-                    (let ((next (uci-position (rest words))))
+                    (let ((next (uci-position (rest words) chess960)))
                       (if next
                           (setf p next)
                           (say "info string could not read that position"))))

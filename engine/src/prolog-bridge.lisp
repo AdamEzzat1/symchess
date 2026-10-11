@@ -130,6 +130,16 @@ is unavailable."
           (setf first nil)))))
   (write-string "])" out))
 
+(defun bridge-uci (m)
+  "The name a move goes to Prolog under. Prolog reads the first two squares
+as where the piece left and where it arrived, so a Chess960 castle, which
+MOVE-UCI writes as the king's square and its rook's, is given here as the
+king's own two squares. The c on the end keeps it apart from an ordinary king
+move to the same square."
+  (if (and (move-castle-p m) (>= (move-castle-rook-file m) 0))
+      (format nil "~A~Ac" (square-name (move-from m)) (square-name (move-to m)))
+      (move-uci m)))
+
 (defun analyze-term (p legal id)
   (with-output-to-string (out)
     (format out "analyze(~D," id)
@@ -139,7 +149,7 @@ is unavailable."
       (dolist (m legal)
         (unless first (write-char #\, out))
         (setf first nil)
-        (format out "m('~A'," (move-uci m))
+        (format out "m('~A'," (bridge-uci m))
         (make-move p m)
         (write-prolog-position p out)
         (unmake-move p)
@@ -147,6 +157,10 @@ is unavailable."
     (write-string "])." out)))
 
 ;;; ------------------------------------------------------------- public API
+
+(defvar *symbolic-cost-ms* 200
+  "How long Prolog took the last time it was asked about a position. What a
+side short of time weighs against its clock before asking again.")
 
 (defun symbolic-analysis (p)
   "Root-position analysis from Prolog: facts, plans and per-move motifs.
@@ -161,11 +175,15 @@ Each entry of \"moves\" gains a \"san\" field and the list is sorted best-first.
           (when reply
             (let ((moves (jget reply "moves")))
               (dolist (entry moves)
-                (let ((m (find (jget entry "uci") legal :key #'move-uci :test #'string=)))
-                  (when m (jset entry "san" (move-san p m legal)))))
+                (let ((m (find (jget entry "uci") legal :key #'bridge-uci :test #'string=)))
+                  (when m
+                    ;; From here on the move goes by the name everything else knows it by.
+                    (jset entry "uci" (move-uci m))
+                    (jset entry "san" (move-san p m legal)))))
               (jset reply "moves"
                     (stable-sort (copy-list moves) #'> :key (lambda (e) (jget e "score" 0)))))
             (jset reply "elapsedMs" (- (now-ms) start))
+            (setf *symbolic-cost-ms* (max 1 (- (now-ms) start)))
             (sb-thread:with-mutex (*symbolic-cache-lock*)
               (when (>= (hash-table-count *symbolic-cache*) +symbolic-cache-limit+)
                 (clrhash *symbolic-cache*))

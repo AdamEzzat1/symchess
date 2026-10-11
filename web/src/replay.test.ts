@@ -20,8 +20,8 @@ const game = (positionId: number, seq: number, history = 0): GameState => ({
   legalMoves: [{ uci: 'b5c7', san: 'Nc7+', from: 'b5', to: 'c7', promotion: null, capture: false }],
   status: 'active',
   winner: null,
-  clocks: { enabled: false, whiteMs: 0, blackMs: 0, incrementMs: 0, running: null },
-  settings: { mode: 'analysis', humanColor: 'white', depth: 6, moveTimeMs: 2000 },
+  clocks: { enabled: false, whiteMs: 0, blackMs: 0, incrementMs: 0, method: 'increment', whiteBaseMs: null, blackBaseMs: null, delayLeftMs: null, running: null },
+  settings: { mode: 'analysis', humanColor: 'white', depth: 6, moveTimeMs: 2000, variant: 'standard', startPosition: null },
   captured: { white: [], black: [] },
   engineThinking: false,
 });

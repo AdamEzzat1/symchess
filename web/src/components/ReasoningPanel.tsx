@@ -279,6 +279,8 @@ export function ReasoningPanel({
         : null
       : symbolic === null
         ? empty('Waiting for the knowledge layer…')
+      : symbolic.status === 'skipped'
+        ? empty('The engine is short of time on its clock, so it moved on search alone and did not stop to read the position.')
       : symbolic.status === 'unavailable'
         ? empty('Knowledge layer unavailable. The engine is running on search alone.')
         : null;

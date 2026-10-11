@@ -3,7 +3,7 @@ import { Benchmarks } from './components/Benchmarks';
 import { GameReview } from './components/GameReview';
 import { PgnImport } from './components/PgnImport';
 import { Board } from './components/Board';
-import { Controls, DEFAULT_DISPLAY, OpponentRail, ResetGame, DisplayRail, LayerRail, PlayerBar, type DisplayOptions } from './components/GamePanel';
+import { Controls, DEFAULT_DISPLAY, MoveStrip, OpponentRail, ResetGame, StatusBanner, VariantNote, DisplayRail, LayerRail, PlayerBar, type DisplayOptions } from './components/GamePanel';
 import { PieceArtContext, SvgDefs } from './components/Pieces';
 import { ReasoningPanel } from './components/ReasoningPanel';
 import { ReplayPanel } from './components/ReplayPanel';
@@ -120,6 +120,16 @@ interface Script {
   ask?: string;
 }
 
+/** VALUE, but only once it has stopped changing for DELAY ms: lets a move finish playing before anything reacts to it. */
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
 function linkScript(): Script | null {
   const fen = LINK.get('fen');
   if (!fen) return null;
@@ -173,6 +183,7 @@ export function App() {
 
   // Purely presentational state: none of it is known to, or needed by, the engine.
   const [flipped, setFlipped] = useState(false);
+  const [turnBoard, setTurnBoard] = useState(false);
   const [layers, setLayers] = useState<Set<LayerId>>(
     () => new Set(LINK.get('layers') === 'all' ? LAYERS.map((l) => l.id) : DEFAULT_LAYERS),
   );
@@ -211,6 +222,8 @@ export function App() {
 
   const mode: Mode = game?.settings.mode ?? 'play';
   const analysisMode = mode === 'analysis';
+  // One person moving both sides. While that game is on, nothing the engine thinks is shown.
+  const localMode = mode === 'local';
   const positionId = game?.positionId ?? null;
 
   // "Why this move?": which search's line is being stepped through, and where.
@@ -320,6 +333,22 @@ export function App() {
     if (tourAt !== null) runTourStep(tourAt);
   };
 
+  // ?variant=960 deals a Chess960 game on arrival; &start=N asks for position N.
+  const dealt = useRef(false);
+  useEffect(() => {
+    if (dealt.current || connection !== 'open' || positionId === null) return;
+    if (LINK.get('variant') !== '960' || LINK.get('fen')) return;
+    dealt.current = true;
+    const start = Number(LINK.get('start'));
+    send({
+      type: 'new_game',
+      mode: 'play',
+      humanColor: 'white',
+      variant: 'chess960',
+      ...(LINK.get('start') !== null && Number.isInteger(start) && start >= 0 && start <= 959 ? { startPosition: start } : {}),
+    });
+  }, [connection, positionId, send]);
+
   const stage = useRef<{ key: string; step: 'loading' | 'searching' | 'done'; from: number } | null>(null);
   const symbolicReady = state.symbolic !== null && state.symbolic.positionId === positionId;
   const explainedHere = state.explanation !== null && state.explanation.positionId === positionId;
@@ -333,7 +362,14 @@ export function App() {
     if (!at || at.key !== script.key) {
       stage.current = { key: script.key, step: 'loading', from: positionId };
       if (script.tab) setTab(script.tab);
-      send({ type: 'new_game', fen: script.fen, mode: script.mode, humanColor: script.humanColor });
+      // A link may say the position is Chess960, so that K and Q in its castling rights mean the outermost rooks.
+      send({
+        type: 'new_game',
+        fen: script.fen,
+        mode: script.mode,
+        humanColor: script.humanColor,
+        ...(LINK.get('variant') === '960' ? { variant: 'chess960' as const } : {}),
+      });
       return;
     }
     // Wait for the position this script asked for, not the one it replaced.
@@ -392,7 +428,9 @@ export function App() {
     });
 
   const online = connection === 'open';
-  const base: Color = game?.settings.humanColor ?? 'white';
+  // With two people at one screen the board can turn to face whoever is to move, once the move has finished playing.
+  const facing = useSettled(game?.turn ?? 'white', pieceStyle === '3d' ? 2600 : 600);
+  const base: Color = localMode && turnBoard ? facing : (game?.settings.humanColor ?? 'white');
   const orientation: Color = flipped ? (base === 'white' ? 'black' : 'white') : base;
   const top: Color = orientation === 'white' ? 'black' : 'white';
   const thinking = (game?.engineThinking ?? false) || state.search?.running === true;
@@ -420,8 +458,8 @@ export function App() {
           <div className="brand-rule" aria-hidden="true">
             <span>φ</span>
           </div>
-          <div className="mode-switch" role="group" aria-label="Mode">
-            {(['play', 'analysis'] as const).map((m) => (
+          <div className="mode-switch mode-switch-3" role="group" aria-label="Mode">
+            {(['play', 'local', 'analysis'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -430,7 +468,7 @@ export function App() {
                 disabled={!online || !game}
                 onClick={() => send({ type: 'set_mode', mode: m })}
               >
-                {m === 'play' ? 'Play' : 'Analysis'}
+                {m === 'play' ? 'Play' : m === 'local' ? 'Two players' : 'Analysis'}
               </button>
             ))}
           </div>
@@ -445,7 +483,8 @@ export function App() {
         </header>
 
         {game && <ResetGame game={game} disabled={!online} send={send} />}
-        {game && !analysisMode && (
+        {game && <VariantNote game={game} />}
+        {game && mode === 'play' && (
           <OpponentRail
             game={game}
             disabled={!online}
@@ -674,6 +713,25 @@ export function App() {
               onStep={setReplayAt}
               onClose={endReplay}
             />
+          ) : localMode ? (
+            <section className="panel local-note" aria-label="Two-player game">
+              <h2 className="rail-title">Two players</h2>
+              <StatusBanner game={game} />
+              <MoveStrip game={game} />
+              <p>
+                You are moving both sides. The engine is not searching and nothing is being explained, so neither side
+                is being helped.
+              </p>
+              <p>
+                {game.status === 'active'
+                  ? 'To see what the engine makes of a position, switch to Analysis. The game stops being a game when you do.'
+                  : 'The game is over. Switch to Analysis to go through the final position.'}
+              </p>
+              <label className="check-row">
+                <input type="checkbox" checked={turnBoard} onChange={(e) => setTurnBoard(e.target.checked)} />
+                <span>Turn the board to face the side to move</span>
+              </label>
+            </section>
           ) : (
             <ReasoningPanel
               state={state}
@@ -693,7 +751,7 @@ export function App() {
             />
           )}
 
-          <SearchTrace state={state} game={game} online={online} send={send} />
+          {!localMode && <SearchTrace state={state} game={game} online={online} send={send} />}
         </>
       )}
     </div>

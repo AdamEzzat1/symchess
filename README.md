@@ -14,7 +14,7 @@ The design, the reasoning behind it and the measured results are in
 ## What it claims, and what it does not
 
 - **Claims.** The search's sentences are numbers the search returned. Prolog's sentences are a second opinion about the position, each marked with how it stands against what the search found. Tactical facts are measured against hand-labelled positions. Every figure on the results page names the run that produced it.
-- **Does not claim.** That Prolog makes the engine play better: measured three ways, it does not. That the latest search changes made it stronger against anything but its own earlier self: there it scored 62.0% over 96 games. That a move the search rates lower is a mistake: it is what a depth-6 search prefers, and the interface says so. Any Elo rating.
+- **Does not claim.** That Prolog makes the engine play better: measured three ways, it does not. That the latest search changes made it stronger against anything but its own earlier self: there it scored 56.8% over 96 games in the latest recording and 62.0% in the one before. That a move the search rates lower is a mistake: it is what a depth-6 search prefers, and the interface says so. Any Elo rating.
 - **Limits.** [docs/LIMITATIONS.md](docs/LIMITATIONS.md) lists every known limit and where it stands. [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md) says what outside practice was checked against.
 
 ![A fact traced back to its rule and forward to the search's verdict](docs/screenshots/trace.png)
@@ -66,6 +66,28 @@ The engine plays at one of four levels, chosen under **Game** in the left rail. 
 Analysis always runs at full strength.
 
 The steps between levels are steep. In recorded matches of 24 games Casual won every game against Novice and Club won 23 of 24 against Casual. On the hosted site every level is capped at depth 7 and 3 seconds, so Expert plays much like Club there; the level picker says what each level gets on the server you are connected to.
+
+## Clocks, Chess960 and playing both sides
+
+All three are set in the **Game** section of the left rail and take effect when you press **New game**.
+
+**Clocks.** Pick a time from the list (bullet, blitz, rapid or classical; "3 | 2" is three minutes each plus two seconds a move), or **Your own…** for any number of minutes, seconds per move, and a different time for Black. The seconds per move can be used three ways:
+
+| Method | What happens |
+|---|---|
+| Added each move | The seconds are added to your clock after every move. |
+| Delay | Your clock waits that long before it starts to run. Nothing is added. |
+| Bronstein | Your clock runs at once; the time you used is given back after the move, up to that many seconds. |
+
+The engine keeps the clocks and decides when a flag has fallen. Running out of time loses, unless the other side has only a king, or a king and one knight or bishop: then it is a draw. Against the engine, moves cannot be taken back in a timed game. When the engine is short of time on its own clock it moves on search alone and says so, instead of stopping to have Prolog read the position.
+
+**Chess960.** Choose **Chess960** under Starting position. The pieces behind the pawns are shuffled into one of 960 arrangements, numbered 0 to 959; give a number to play a particular one or leave it blank for any (518 is the standard game). The number is shown under the Reset button, and Reset deals the same position again.
+
+Castling ends where it does in the standard game: king on the g file and rook on the f file, or king on c and rook on d. **To castle, click your king and then the rook.** That is the only way, because the square the king lands on may also be an ordinary king move, or the square it is already standing on. The usual rules apply: neither piece has moved, nothing stands between where they start and where they finish, and the king does not start on, cross, or land on an attacked square.
+
+A link can open one: `?variant=960&start=123`, or `?variant=960&fen=…` for a position of your own.
+
+**Two players.** The middle button of the mode switch. One person, or two at one screen, moves both sides. It is a real game with clocks and a result; either side can resign and a draw can be agreed. The engine does not search and nothing is explained while the game is on, so neither side is being helped; switch to Analysis to see what the engine makes of a position. A checkbox turns the board to face whoever is to move.
 
 ## Guided tour, replay and results
 
@@ -328,4 +350,7 @@ logs/        Per-session event logs and Prolog stderr (git-ignored)
 - Prolog's move-ordering hints are implemented but, measured, do not yet make
   the search smaller (about 0.1% difference). See section 11 of the
   architecture document.
-- No opening book, tablebases, PGN, multi-PV or move-list navigation yet.
+- Plays standard chess and Chess960, with or without a clock, against the
+  engine or with one person moving both sides. Its strength in Chess960 has
+  not been measured, and nothing in its evaluation is tuned for it.
+- No opening book, tablebases, PGN export, multi-PV or move-list navigation yet.

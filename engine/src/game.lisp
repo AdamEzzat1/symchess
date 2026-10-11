@@ -27,7 +27,7 @@
 
 (defvar *log-stream* nil)
 (defvar *log-lock* (sb-thread:make-mutex :name "log"))
-(defparameter *engine-version* "symchess 0.8.0")
+(defparameter *engine-version* "symchess 0.9.0")
 
 (defvar *prolog-version-string* nil)
 
@@ -136,17 +136,21 @@ it is the search's best move. Must run with LEVEL's features switched on."
 (defstruct game
   (pos (pos-from-fen +start-fen+))
   (start-fen +start-fen+)
+  (variant "standard")                  ; "standard" | "chess960"
+  (start-number nil)                    ; the Chess960 start position, 0 to 959, when one was dealt
   (records '())                         ; newest first: (:move :san :uci :by :captured)
   (position-id 1)
-  (mode "play")                         ; "play" | "analysis"
+  (mode "play")                         ; "play" | "local" (one person, both sides) | "analysis"
   (human-color "white")
   (level "club")                        ; the name of an entry of *LEVELS*
   (depth 6)
   (move-time-ms 2000)
   (status "active")
   (winner nil)
-  (tc-base-ms nil)                      ; NIL = untimed
-  (tc-inc-ms 0)
+  (tc-base-ms nil)                      ; NIL = untimed. White's starting time
+  (tc-base-black-ms nil)                ; Black's, when it differs; NIL = the same as White's
+  (tc-method "increment")               ; "increment" | "delay" | "bronstein"
+  (tc-inc-ms 0)                         ; the increment or the delay, per move
   (clock-white 0)
   (clock-black 0)
   (clock-started nil)                   ; NOW-MS when the running clock started
@@ -196,49 +200,116 @@ notices the closed socket and ends the session."
 
 ;;; ----------------------------------------------------------------- clocks
 
+
+;;; Three ways of timing a move, each with one amount per move (TC-INC-MS):
+;;;
+;;;   increment  The main time runs from the moment the move begins. When the
+;;;              move is made the amount is added, whatever was used.
+;;;   delay      The main time does not run until the amount has passed.
+;;;              Nothing is added. A side has its main time plus the delay
+;;;              for every move.
+;;;   bronstein  The main time runs from the moment the move begins. When the
+;;;              move is made the time used is given back, up to the amount.
+;;;              A side must still move before its main time is gone.
+
+(defvar *clock-now* nil
+  "Bound in tests to a time in milliseconds. NIL means the real clock.")
+
+(defun clock-now () (or *clock-now* (now-ms)))
+
+(defun clock-running-p (g)
+  (and (game-clock-started g) (string= (game-status g) "active")))
+
+(defun clock-elapsed (g)
+  "Milliseconds the move in hand has taken so far."
+  (if (clock-running-p g) (max 0 (- (clock-now) (game-clock-started g))) 0))
+
 (defun clock-remaining (g side)
-  "Milliseconds left for SIDE right now."
+  "Milliseconds of main time left for SIDE right now."
   (let ((base (if (= side 1) (game-clock-white g) (game-clock-black g))))
-    (if (and (game-clock-started g)
-             (string= (game-status g) "active")
-             (= side (pos-side (game-pos g))))
-        (max 0 (- base (- (now-ms) (game-clock-started g))))
+    (if (and (clock-running-p g) (= side (pos-side (game-pos g))))
+        (let ((elapsed (clock-elapsed g)))
+          (max 0 (- base (if (string= (game-tc-method g) "delay")
+                             (max 0 (- elapsed (game-tc-inc-ms g)))
+                             elapsed))))
         base)))
+
+(defun clock-delay-left (g)
+  "Under the delay method, how much of the delay the side to move still has.
+NIL under the other methods, which have no such thing."
+  (when (string= (game-tc-method g) "delay")
+    (max 0 (- (game-tc-inc-ms g) (clock-elapsed g)))))
 
 (defun reset-clocks (g)
   (setf (game-clock-white g) (or (game-tc-base-ms g) 0)
-        (game-clock-black g) (or (game-tc-base-ms g) 0)
+        (game-clock-black g) (or (game-tc-base-black-ms g) (game-tc-base-ms g) 0)
         (game-clock-started g) nil))
 
 (defun clock-on-move (g mover)
   "Charge MOVER for the time used. Returns NIL if the flag fell."
   (cond ((null (game-tc-base-ms g)) t)
         ((null (game-clock-started g))  ; clocks start once the first move is played
-         (setf (game-clock-started g) (now-ms))
+         (setf (game-clock-started g) (clock-now))
          t)
         (t
-         (let ((left (clock-remaining g mover)))
+         (let ((elapsed (clock-elapsed g))
+               (left (clock-remaining g mover))
+               (method (game-tc-method g))
+               (amount (game-tc-inc-ms g)))
            (cond ((<= left 0) nil)
-                 (t (if (= mover 1)
-                        (setf (game-clock-white g) (+ left (game-tc-inc-ms g)))
-                        (setf (game-clock-black g) (+ left (game-tc-inc-ms g))))
-                    (setf (game-clock-started g) (now-ms))
+                 (t (let ((after (+ left (cond ((string= method "increment") amount)
+                                               ((string= method "bronstein") (min elapsed amount))
+                                               (t 0)))))
+                      (if (= mover 1)
+                          (setf (game-clock-white g) after)
+                          (setf (game-clock-black g) after)))
+                    (setf (game-clock-started g) (clock-now))
                     t))))))
 
+(defun cannot-mate-p (p side)
+  "True when SIDE could not mate however the game went on: it has a bare
+king, or a king and a single knight or bishop. A simplification of the rule,
+which asks whether any series of legal moves leads to mate: a lone knight can
+mate a king hemmed in by its own pieces, and this calls that a draw."
+  (let ((minors 0) (b (pos-board p)))
+    (dotimes (sq 128 (<= minors 1))
+      (when (on-board-p sq)
+        (let ((piece (aref b sq)))
+          (when (= (signum piece) side)
+            (let ((kind (abs piece)))
+              (cond ((or (= kind +pawn+) (= kind +rook+) (= kind +queen+)) (return nil))
+                    ((or (= kind +knight+) (= kind +bishop+)) (incf minors))))))))))
+
 (defun flag-fall (g side)
+  "SIDE has run out of time. It loses, unless the other side could never mate:
+then the game is drawn."
   (setf (game-clock-white g) (clock-remaining g 1)
         (game-clock-black g) (clock-remaining g -1))
   (if (= side 1) (setf (game-clock-white g) 0) (setf (game-clock-black g) 0))
-  (setf (game-status g) "timeout"
-        (game-winner g) (side-name (- side))
-        (game-clock-started g) nil))
+  (if (cannot-mate-p (game-pos g) (- side))
+      (setf (game-status g) "draw_timeout"
+            (game-winner g) nil)
+      (setf (game-status g) "timeout"
+            (game-winner g) (side-name (- side))))
+  (setf (game-clock-started g) nil))
+
+(defun clock-budget (limit left amount delayed)
+  "Thinking time for one move with LEFT on the clock. A thirtieth of what is
+left plus half the per-move AMOUNT, at least 50 ms; never more than LIMIT,
+and never more than half of what is left (plus the delay, which costs
+nothing to use). At least 10 ms, so a move is always made."
+  (max 10 (min limit
+               (max 50 (+ (floor left 30) (floor amount 2)))
+               (+ (floor left 2) (if delayed amount 0)))))
 
 (defun search-time-budget (g)
   "Per-move thinking time: the configured limit, tightened by the clock."
   (let ((limit (game-move-time-ms g)))
     (if (and (game-tc-base-ms g) (string= (game-mode g) "play"))
-        (let ((left (clock-remaining g (pos-side (game-pos g)))))
-          (max 50 (min limit (+ (floor left 30) (floor (game-tc-inc-ms g) 2)))))
+        (clock-budget limit
+                      (clock-remaining g (pos-side (game-pos g)))
+                      (game-tc-inc-ms g)
+                      (string= (game-tc-method g) "delay"))
         limit)))
 
 ;;; -------------------------------------------------------------- snapshots
@@ -253,11 +324,29 @@ notices the closed socket and ends the session."
                 cells))))
     (cons :obj (nreverse cells))))
 
+(defun castle-object (p m)
+  "Where the king and the rook go in castling move M, or null. The boards
+draw a castle from this; they do not work it out."
+  (if (move-castle-p m)
+      (multiple-value-bind (rook-from rook-to) (castle-rook-squares p (move-to m))
+        (obj "kingFrom" (square-name (move-from m))
+             "kingTo" (square-name (move-to m))
+             "rookFrom" (square-name rook-from)
+             "rookTo" (square-name rook-to)))
+      :null))
+
 (defun move-object (p m legal)
+  "\"from\" and \"to\" are the two squares that make the move when clicked. For
+a castle where the rooks do not start in the corners that is the king and
+then its rook: the square the king lands on may be an ordinary king move, or
+the square it is already on."
   (obj "uci" (move-uci m)
        "san" (move-san p m legal)
        "from" (square-name (move-from m))
-       "to" (square-name (move-to m))
+       "to" (square-name (if (and (move-castle-p m) (>= (move-castle-rook-file m) 0))
+                             (castle-rook-squares p (move-to m))
+                             (move-to m)))
+       "castle" (castle-object p m)
        "promotion" (if (zerop (move-promo m))
                        :null
                        (string (char-downcase (char " PNBRQK" (move-promo m)))))
@@ -296,7 +385,8 @@ notices the closed socket and ends the session."
           "check" (if (in-check-p p) (square-name (king-square p (pos-side p))) :null)
           "lastMove" (if last
                          (obj "from" (square-name (move-from (getf last :move)))
-                              "to" (square-name (move-to (getf last :move))))
+                              "to" (square-name (move-to (getf last :move)))
+                              "castle" (castle-object p (getf last :move)))
                          :null)
           "history" (loop for record in records
                           for ply from 1
@@ -311,11 +401,17 @@ notices the closed socket and ends the session."
                         "whiteMs" (clock-remaining g 1)
                         "blackMs" (clock-remaining g -1)
                         "incrementMs" (game-tc-inc-ms g)
+                        "method" (game-tc-method g)
+                        "whiteBaseMs" (jnull (game-tc-base-ms g))
+                        "blackBaseMs" (jnull (or (game-tc-base-black-ms g) (game-tc-base-ms g)))
+                        "delayLeftMs" (jnull (and (game-tc-base-ms g) (clock-delay-left g)))
                         "running" (if (and active (game-tc-base-ms g) (game-clock-started g))
                                       (side-name (pos-side p))
                                       :null))
           "settings" (obj "mode" (game-mode g)
                           "humanColor" (game-human-color g)
+                          "variant" (game-variant g)
+                          "startPosition" (jnull (game-start-number g))
                           "level" (game-level g)
                           "depth" (game-depth g)
                           "moveTimeMs" (game-move-time-ms g))
@@ -995,7 +1091,18 @@ MOVER is +1 or -1. Returns an object, or :null for the starting position."
     (setf (car (game-stop-flag g)) t))
   (setf (game-thinking g) nil))
 
-(defun symbolic-fields (pid analysis)
+(defun symbolic-affordable-p (g purpose)
+  "Prolog's reading of the position is shown beside every move the engine
+makes, and costs the engine's own clock. It is skipped when what it cost last
+time is more than a fortieth of the engine's remaining time plus half the
+increment or delay: the engine then moves on search alone, and says so."
+  (or (not (eq purpose :play))
+      (null (game-tc-base-ms g))
+      (<= *symbolic-cost-ms*
+          (+ (floor (clock-remaining g (pos-side (game-pos g))) 40)
+             (floor (game-tc-inc-ms g) 2)))))
+
+(defun symbolic-fields (pid analysis &optional skipped)
   (if analysis
       (list "positionId" pid
             "status" "ok"
@@ -1003,7 +1110,7 @@ MOVER is +1 or -1. Returns an object, or :null for the starting position."
             "plans" (jget analysis "plans" '())
             "moveHints" (jget analysis "moves" '())
             "elapsedMs" (jget analysis "elapsedMs" 0))
-      (list "positionId" pid "status" "unavailable"
+      (list "positionId" pid "status" (if skipped "skipped" "unavailable")
             "facts" '() "plans" '() "moveHints" '() "elapsedMs" 0)))
 
 (defun apply-move (g m by)
@@ -1013,7 +1120,9 @@ Returns NIL (and ends the game) if the mover's flag had fallen."
          (legal (legal-moves p))
          (mover (pos-side p))
          (san (move-san p m legal))
-         (captured (if (move-ep-p m) (* (- mover) +pawn+) (aref (pos-board p) (move-to m)))))
+         (captured (cond ((move-ep-p m) (* (- mover) +pawn+))
+                         ((move-castle-p m) 0) ; in Chess960 the king may land where its own rook stood
+                         (t (aref (pos-board p) (move-to m))))))
     (unless (clock-on-move g mover)
       (flag-fall g mover)
       (incf (game-position-id g))
@@ -1035,9 +1144,10 @@ Returns NIL (and ends the game) if the mover's flag had fallen."
     t))
 
 (defun run-search (g p pid sid flag purpose depth time-ms)
-  (let ((analysis (symbolic-analysis p)))
+  (let* ((affordable (with-state (symbolic-affordable-p g purpose)))
+         (analysis (and affordable (symbolic-analysis p))))
     (when (cancelled-p flag) (return-from run-search nil))
-    (apply #'broadcast "symbolic_analysis" (symbolic-fields pid analysis))
+    (apply #'broadcast "symbolic_analysis" (symbolic-fields pid analysis (not affordable)))
     (broadcast "search_started"
                "positionId" pid "searchId" sid
                "purpose" (if (eq purpose :play) "play" "analysis")
@@ -1384,6 +1494,9 @@ number from one of those two searches or a fact from Prolog, and says which."
 (defun after-state-change (g)
   "Decide what the engine does next for the current position."
   (cond ((engine-to-move-p g) (start-worker g :play))
+        ;; One person playing both sides: nothing is searched or explained
+        ;; while the game is on, so neither side is being coached.
+        ((string= (game-mode g) "local") (cancel-worker g))
         ((string= (game-status g) "active") (start-worker g :symbolic))
         (t (cancel-worker g))))
 
@@ -1405,16 +1518,27 @@ number from one of those two searches or a fact from Prolog, and says which."
 (defun cmd-new-game (g msg)
   (cancel-worker g)
   (close-review g)
-  (let ((fen (jget msg "fen"))
-        (color (jget msg "humanColor"))
-        (mode (jget msg "mode")))
-    (let ((p (if (stringp fen)
-                 (handler-case (pos-from-fen fen)
-                   (error (e) (protocol-error "bad_fen" "~A" e)))
-                 (pos-from-fen +start-fen+))))
+  (let* ((fen (jget msg "fen"))
+         (color (jget msg "humanColor"))
+         (mode (jget msg "mode"))
+         (chess960 (equal (jget msg "variant") "chess960"))
+         (asked (jget msg "startPosition"))
+         ;; A Chess960 game without a position of its own is dealt one: the
+         ;; one asked for by number, or one at random.
+         (number (and chess960 (not (stringp fen))
+                      (cond ((null asked) (random 960 *level-random*))
+                            ((and (integerp asked) (<= 0 asked 959)) asked)
+                            (t (protocol-error "bad_request" "startPosition must be 0 to 959."))))))
+    (let ((p (cond ((stringp fen)
+                    (handler-case (pos-from-fen fen :chess960 chess960)
+                      (error (e) (protocol-error "bad_fen" "~A" e))))
+                   (number (pos-from-fen (chess960-start-fen number)))
+                   (t (pos-from-fen +start-fen+)))))
+      (setf (game-variant g) (if chess960 "chess960" "standard")
+            (game-start-number g) number)
       (when (member color '("white" "black") :test #'equal)
         (setf (game-human-color g) color))
-      (when (member mode '("play" "analysis") :test #'equal)
+      (when (member mode '("play" "local" "analysis") :test #'equal)
         (setf (game-mode g) mode))
       (setf (game-pos g) p
             (game-start-fen g) (pos-to-fen p)
@@ -1446,6 +1570,10 @@ number from one of those two searches or a fact from Prolog, and says which."
 (defun cmd-undo (g)
   (when (null (game-records g))
     (protocol-error "nothing_to_undo" "There are no moves to take back."))
+  ;; Against the engine with a clock running, a move stands: taking one back
+  ;; would hand back thinking time that the clock cannot fairly restore.
+  (when (and (game-tc-base-ms g) (string= (game-mode g) "play"))
+    (protocol-error "no_undo_timed" "Moves cannot be taken back in a timed game against the engine."))
   (cancel-worker g)
   (flet ((pop-one ()
            (unmake-move (game-pos g))
@@ -1457,7 +1585,7 @@ number from one of those two searches or a fact from Prolog, and says which."
       (pop-one)))
   (setf (game-status g) "active"
         (game-winner g) nil)
-  (when (game-clock-started g) (setf (game-clock-started g) (now-ms)))
+  (when (game-clock-started g) (setf (game-clock-started g) (clock-now)))
   (incf (game-position-id g))
   (broadcast-game-state g)
   (after-state-change g))
@@ -1468,6 +1596,8 @@ number from one of those two searches or a fact from Prolog, and says which."
     (protocol-error "game_over" "Nothing to analyse: the game is over."))
   (when (game-thinking g)
     (protocol-error "engine_busy" "The engine is choosing its move."))
+  (when (string= (game-mode g) "local")
+    (protocol-error "not_in_this_mode" "No analysis while a two-player game is being played. Switch to Analysis to look at the position."))
   (start-worker g :analysis))
 
 (defun set-game-level (g level)
@@ -1497,24 +1627,49 @@ number from one of those two searches or a fact from Prolog, and says which."
       (setf (game-move-time-ms g) (min time-ms *max-move-time-ms*)))
     (broadcast-game-state g)))
 
+(defparameter *max-tc-base-ms* 10800000
+  "The longest starting time a side may have: three hours.")
+(defparameter *max-tc-step-ms* 180000
+  "The largest increment or delay per move: three minutes.")
+
 (defun cmd-set-time-control (g msg)
+  "baseMs is both sides' starting time; whiteBaseMs and blackBaseMs give each
+its own. A null or missing base turns the clock off. Times above the server's
+ceilings are clamped, not refused: the game_state that follows says what the
+game actually got."
   (let ((base (jget msg "baseMs"))
-        (inc (jget msg "incrementMs" 0)))
-    (cond ((integerp base)
-           (unless (and (<= 1000 base 86400000) (integerp inc) (<= 0 inc 600000))
-             (protocol-error "bad_request" "Unreasonable time control."))
-           (setf (game-tc-base-ms g) base
-                 (game-tc-inc-ms g) inc))
-          (t (setf (game-tc-base-ms g) nil
-                   (game-tc-inc-ms g) 0)))
+        (white (jget msg "whiteBaseMs"))
+        (black (jget msg "blackBaseMs"))
+        (step (jget msg "incrementMs" 0))
+        (method (jget msg "method" "increment")))
+    (flet ((start-time (own)
+             (let ((ms (if (integerp own) own base)))
+               (when (integerp ms)
+                 (unless (>= ms 1000)
+                   (protocol-error "bad_request" "A side needs at least one second."))
+                 (min ms *max-tc-base-ms*)))))
+      (let ((w (start-time white)) (b (start-time black)))
+        (cond ((and w b)
+               (unless (and (integerp step) (>= step 0))
+                 (protocol-error "bad_request" "incrementMs must be zero or more."))
+               (unless (member method '("increment" "delay" "bronstein") :test #'equal)
+                 (protocol-error "bad_request" "method must be increment, delay or bronstein."))
+               (setf (game-tc-base-ms g) w
+                     (game-tc-base-black-ms g) (if (= b w) nil b)
+                     (game-tc-method g) method
+                     (game-tc-inc-ms g) (min step *max-tc-step-ms*)))
+              (t (setf (game-tc-base-ms g) nil
+                       (game-tc-base-black-ms g) nil
+                       (game-tc-method g) "increment"
+                       (game-tc-inc-ms g) 0)))))
     (reset-clocks g)
     (broadcast-game-state g)))
 
 (defun cmd-set-mode (g msg)
   (let ((mode (require-string msg "mode"))
         (color (jget msg "humanColor")))
-    (unless (member mode '("play" "analysis") :test #'string=)
-      (protocol-error "bad_request" "mode must be \"play\" or \"analysis\"."))
+    (unless (member mode '("play" "local" "analysis") :test #'string=)
+      (protocol-error "bad_request" "mode must be \"play\", \"local\" or \"analysis\"."))
     (cancel-worker g)
     (setf (game-mode g) mode)
     (when (member color '("white" "black") :test #'equal)
@@ -1608,13 +1763,15 @@ review of all its positions starts in the background."
                         :san (move-san p m)
                         :uci (move-uci m)
                         :by "human"
-                        :captured (if (move-ep-p m)
-                                      (* (- mover) +pawn+)
-                                      (aref (pos-board p) (move-to m))))
+                        :captured (cond ((move-ep-p m) (* (- mover) +pawn+))
+                                        ((move-castle-p m) 0)
+                                        (t (aref (pos-board p) (move-to m)))))
                   records)
             (make-move p m)))
         (setf (game-mode g) "analysis"
               (game-pos g) p
+              (game-variant g) (if (pos-frc p) "chess960" "standard")
+              (game-start-number g) nil
               (game-start-fen g) (pos-to-fen start)
               (game-records g) records
               (game-line g) nil
@@ -1652,17 +1809,35 @@ review of all its positions starts in the background."
                                   "inReplyTo" :null))))
          :name "symchess-review")))))
 
-(defun cmd-resign (g)
-  (unless (string= (game-status g) "active")
-    (protocol-error "game_over" "The game is already over."))
+(defun stop-the-game (g status winner)
   (cancel-worker g)
-  (setf (game-status g) "resigned"
-        (game-winner g) (if (string= (game-human-color g) "white") "black" "white")
-        (game-clock-white g) (clock-remaining g 1)
-        (game-clock-black g) (clock-remaining g -1)
+  (setf (game-clock-white g) (clock-remaining g 1)
+        (game-clock-black g) (clock-remaining g -1))
+  (setf (game-status g) status
+        (game-winner g) winner
         (game-clock-started g) nil)
   (incf (game-position-id g))
   (broadcast-game-state g))
+
+(defun cmd-resign (g msg)
+  "Against the engine it is always the human who resigns. With one person
+playing both sides, \"side\" says who; without it, the side to move."
+  (unless (string= (game-status g) "active")
+    (protocol-error "game_over" "The game is already over."))
+  (let* ((asked (jget msg "side"))
+         (loser (cond ((string/= (game-mode g) "local") (game-human-color g))
+                      ((member asked '("white" "black") :test #'equal) asked)
+                      (t (side-name (pos-side (game-pos g)))))))
+    (stop-the-game g "resigned" (if (string= loser "white") "black" "white"))))
+
+(defun cmd-agree-draw (g)
+  "A draw by agreement. Only where one person speaks for both sides: the
+engine neither offers nor accepts draws."
+  (unless (string= (game-status g) "active")
+    (protocol-error "game_over" "The game is already over."))
+  (unless (string= (game-mode g) "local")
+    (protocol-error "not_in_this_mode" "A draw can be agreed only in a two-player game."))
+  (stop-the-game g "draw_agreement" nil))
 
 (defun handle-command (client text)
   (log-event "in" text)
@@ -1692,7 +1867,8 @@ review of all its positions starts in the background."
                     ((string= type "load_pgn") (cmd-load-pgn g msg))
                     ((string= type "explain_move") (cmd-explain-move g msg))
                     ((string= type "stop_review") (cancel-review g))
-                    ((string= type "resign") (cmd-resign g))
+                    ((string= type "resign") (cmd-resign g msg))
+                    ((string= type "agree_draw") (cmd-agree-draw g))
                     (t (protocol-error "unknown_command" "Unknown command type ~S." type))))))
       (protocol-error (e)
         (send-direct client "error"

@@ -1,15 +1,15 @@
 {
   "run": {
-    "date": "2026-10-07 22:44 UTC",
+    "date": "2026-10-11 00:12 UTC",
     "command": "sbcl --script engine/tests/experiment.lisp matches 100",
-    "engine": "symchess 0.8.0",
+    "engine": "symchess 0.9.0",
     "lisp": "SBCL 2.6.9",
     "prolog": "SWI-Prolog 10.0.2",
     "machine": "Intel64 Family 6 Model 140 Stepping 2, GenuineIntel, Win32",
     "processors": 8,
-    "note": "Run alongside another measuring run and a frontend build on the same machine.",
-    "sourceDigest": "6fdb40c9d7c20306e9722f77538e2952",
-    "commit": "d6ac113",
+    "note": null,
+    "sourceDigest": "f5fdde1965feb561aedd9ad908bb4f51",
+    "commit": "4fb7d01",
     "uncommittedChanges": true
   },
   "configurations": [
@@ -143,10 +143,10 @@
       "baseline": "old",
       "msPerMove": 100,
       "games": 24,
-      "wins": 11,
-      "draws": 5,
-      "losses": 8,
-      "points": 56.250
+      "wins": 17,
+      "draws": 2,
+      "losses": 5,
+      "points": 75.000
     },
     {
       "candidate": "hints",
@@ -154,39 +154,39 @@
       "msPerMove": 100,
       "games": 24,
       "wins": 1,
-      "draws": 2,
-      "losses": 21,
-      "points": 8.333
+      "draws": 7,
+      "losses": 16,
+      "points": 18.750
     },
     {
       "candidate": "activity",
       "baseline": "old",
       "msPerMove": 100,
       "games": 24,
-      "wins": 6,
+      "wins": 7,
       "draws": 6,
-      "losses": 12,
-      "points": 37.500
+      "losses": 11,
+      "points": 41.667
     },
     {
       "candidate": "see",
       "baseline": "old",
       "msPerMove": 100,
       "games": 24,
-      "wins": 7,
-      "draws": 5,
-      "losses": 12,
-      "points": 39.583
+      "wins": 6,
+      "draws": 10,
+      "losses": 8,
+      "points": 45.833
     },
     {
       "candidate": "lmr",
       "baseline": "old",
       "msPerMove": 100,
       "games": 24,
-      "wins": 10,
-      "draws": 7,
-      "losses": 7,
-      "points": 56.250
+      "wins": 6,
+      "draws": 13,
+      "losses": 5,
+      "points": 52.083
     },
     {
       "candidate": "aspiration",
@@ -194,19 +194,19 @@
       "msPerMove": 100,
       "games": 24,
       "wins": 11,
-      "draws": 6,
-      "losses": 7,
-      "points": 58.333
+      "draws": 5,
+      "losses": 8,
+      "points": 56.250
     },
     {
       "candidate": "delta",
       "baseline": "old",
       "msPerMove": 100,
       "games": 24,
-      "wins": 12,
-      "draws": 5,
-      "losses": 7,
-      "points": 60.417
+      "wins": 8,
+      "draws": 7,
+      "losses": 9,
+      "points": 47.917
     }
   ]
 }

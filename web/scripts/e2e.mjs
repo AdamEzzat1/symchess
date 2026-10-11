@@ -310,6 +310,55 @@ check('each move comes with what it changed, the start with nothing', reviewStep
 send({ type: 'new_game', humanColor: 'white', mode: 'play' });
 check('starting a new game closes the review', (await until(ofType('review_closed'), 'review closed')).gameId === imported.gameId);
 
+console.log('one person, both sides');
+send({ type: 'set_time_control', baseMs: 60000, incrementMs: 2000, method: 'delay', blackBaseMs: 30000 });
+send({ type: 'new_game', mode: 'local' });
+let local = await until((m) => m.type === 'game_state' && m.settings.mode === 'local' && m.history.length === 0 && m.clocks.enabled, 'two-player game');
+check('the mode, the timing method and each side has its own time',
+  local.clocks.method === 'delay' && local.clocks.whiteBaseMs === 60000 && local.clocks.blackBaseMs === 30000 && local.clocks.blackMs === 30000);
+send({ type: 'make_move', uci: 'e2e4', positionId: local.positionId });
+local = await until((m) => m.type === 'game_state' && m.history.length === 1, 'white moved');
+send({ type: 'make_move', uci: 'e7e5', positionId: local.positionId });
+local = await until((m) => m.type === 'game_state' && m.history.length === 2, 'black moved');
+check('both moves were made by hand and nothing is thinking', local.history.every((h) => h.by === 'human') && local.engineThinking === false);
+check('the delay left to the side to move is reported', typeof local.clocks.delayLeftMs === 'number' && local.clocks.delayLeftMs <= 2000);
+send({ type: 'request_analysis', positionId: local.positionId });
+check('analysis is refused while the game is on', (await until(ofType('error'), 'no analysis')).code === 'not_in_this_mode');
+send({ type: 'resign', side: 'black' });
+local = await until((m) => m.type === 'game_state' && m.status === 'resigned', 'resignation');
+check('either side can resign', local.winner === 'white');
+send({ type: 'new_game', mode: 'local' });
+local = await until((m) => m.type === 'game_state' && m.status === 'active' && m.history.length === 0, 'another');
+send({ type: 'agree_draw' });
+check('a draw can be agreed', (await until((m) => m.type === 'game_state' && m.status !== 'active', 'draw')).status === 'draw_agreement');
+send({ type: 'set_time_control', baseMs: null });
+await until((m) => m.type === 'game_state' && !m.clocks.enabled, 'clock off');
+
+console.log('Chess960');
+send({ type: 'new_game', mode: 'local', variant: 'chess960', startPosition: 0 });
+let frc = await until((m) => m.type === 'game_state' && m.settings.variant === 'chess960' && m.history.length === 0, 'position 0');
+check('position 0 is dealt, with its number and its rooks named by file',
+  frc.settings.startPosition === 0 && frc.fen === 'bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w HFhf - 0 1');
+send({ type: 'new_game', mode: 'local', variant: 'chess960' });
+frc = await until((m) => m.type === 'game_state' && m.settings.variant === 'chess960' && m.positionId > frc.positionId, 'any position');
+check('or any of the 960', Number.isInteger(frc.settings.startPosition) && frc.settings.startPosition >= 0 && frc.settings.startPosition <= 959);
+send({ type: 'new_game', mode: 'local', variant: 'chess960', startPosition: 2000 });
+check('a number that is not a position is refused', (await until(ofType('error'), 'bad number')).code === 'bad_request');
+send({ type: 'new_game', mode: 'local', variant: 'chess960', fen: '4k3/8/8/8/8/8/8/5K1R w K - 0 1' });
+frc = await until((m) => m.type === 'game_state' && m.fen.startsWith('4k3/8/8/8/8/8/8/5K1R'), 'a position of its own');
+const castle = frc.legalMoves.find((m) => m.castle);
+check('a castle is offered as king then rook, with where both finish',
+  castle.uci === 'f1h1' && castle.from === 'f1' && castle.to === 'h1' && castle.san === 'O-O' &&
+  castle.castle.kingTo === 'g1' && castle.castle.rookTo === 'f1');
+check('beside the ordinary king move to the same square', frc.legalMoves.some((m) => m.uci === 'f1g1' && m.castle === null));
+send({ type: 'make_move', uci: 'f1h1', positionId: frc.positionId });
+frc = await until((m) => m.type === 'game_state' && m.history.length === 1, 'castled');
+check('the king and rook finish on g1 and f1', frc.board.g1 === 'wK' && frc.board.f1 === 'wR' && frc.board.h1 === undefined);
+check('and the last move says so', frc.lastMove.castle.rookFrom === 'h1' && frc.history[0].san === 'O-O');
+send({ type: 'set_mode', mode: 'analysis' });
+const frcFacts = await until((m) => m.type === 'symbolic_analysis' && m.positionId === frc.positionId, 'Prolog on a Chess960 position', 60_000);
+check('Prolog reads a Chess960 position', frcFacts.status === 'ok');
+
 // leave the engine in a clean default state for the UI
 send({ type: 'set_level', level: 'club' });
 send({ type: 'new_game', humanColor: 'white', mode: 'play' });

@@ -4,12 +4,31 @@
 (in-package :symchess)
 
 (defun move-uci (m)
+  "A castle is written as the king's two squares, e1g1, where the rooks start
+in the corners. Elsewhere that could be read as an ordinary king move, or
+names one square twice, so it is written the Chess960 way: the king's square
+and then its rook's."
   (format nil "~A~A~A"
           (square-name (move-from m))
-          (square-name (move-to m))
+          (square-name (if (and (move-castle-p m) (>= (move-castle-rook-file m) 0))
+                           (make-sq (move-castle-rook-file m) (sq-rank (move-from m)))
+                           (move-to m)))
           (if (zerop (move-promo m))
               ""
               (string (char-downcase (char " PNBRQK" (move-promo m)))))))
+
+(defun move-uci-960 (p m)
+  "M as Chess960 programs write it: every castle is the king's square and
+then its rook's, in the standard game as well."
+  (if (move-castle-p m)
+      (format nil "~A~A"
+              (square-name (move-from m))
+              (square-name (castle-rook-squares p (move-to m))))
+      (move-uci m)))
+
+(defun parse-uci-move-960 (p text)
+  "PARSE-UCI-MOVE for text written the Chess960 way."
+  (find text (legal-moves p) :key (lambda (m) (move-uci-960 p m)) :test #'string=))
 
 (defun parse-uci-move (p text)
   "Find the legal move in P matching TEXT (e.g. \"e2e4\", \"e7e8q\"), or NIL."

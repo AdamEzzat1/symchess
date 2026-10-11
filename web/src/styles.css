@@ -2282,3 +2282,56 @@ select,
   border-color: #d97757;
   color: #f0b8a4;
 }
+
+/* The delay before a clock starts to run, and the mark that says a clock is low without relying on colour. */
+.clock-delay {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.clock-low-mark {
+  font-weight: 700;
+  margin-right: 4px;
+}
+.clock-low {
+  border-style: dashed;
+}
+.field input[type='number'] {
+  width: 5.5rem;
+}
+.local-note p {
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+.check-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* In the game controls a note runs the full width, under the pair of fields it explains. */
+.controls > .field-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.control-actions {
+  flex-wrap: wrap;
+}
+
+.variant-note {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.variant-note strong {
+  color: var(--text);
+  user-select: all;
+}
+
+/* Three modes in the brand header: the middle label is two words, so give the row a little less padding to keep each on one line. */
+.brand .mode-switch-3 .btn-toggle {
+  padding-inline: 4px;
+  font-size: 0.94rem;
+  white-space: nowrap;
+}

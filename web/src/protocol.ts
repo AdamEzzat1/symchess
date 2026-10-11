@@ -15,7 +15,23 @@ export interface LegalMove {
   to: Square;
   promotion: string | null;
   capture: boolean;
+  /**
+   * For a castle: where the king and the rook start and end. The boards draw
+   * the move from this. In Chess960 `from` and `to` are the king's square and
+   * its rook's, the two squares to click; the king's landing square is here.
+   */
+  castle?: CastleSquares | null;
 }
+
+export interface CastleSquares {
+  kingFrom: Square;
+  kingTo: Square;
+  rookFrom: Square;
+  rookTo: Square;
+}
+
+/** standard: the usual start. chess960: one of 960 shuffled back ranks, with castling to the usual squares. */
+export type Variant = 'standard' | 'chess960';
 
 export interface HistoryEntry {
   ply: number;
@@ -32,9 +48,19 @@ export type GameStatus =
   | 'draw_50'
   | 'draw_material'
   | 'timeout'
+  | 'draw_timeout'
+  | 'draw_agreement'
   | 'resigned';
 
-export type Mode = 'play' | 'analysis';
+/** play: against the engine. local: one person moves both sides. analysis: no game, the engine explains. */
+export type Mode = 'play' | 'local' | 'analysis';
+
+/**
+ * How a move is timed. increment: the amount is added after every move.
+ * delay: the clock waits that long before it starts to run. bronstein: the
+ * time used is given back after the move, up to the amount.
+ */
+export type TimeMethod = 'increment' | 'delay' | 'bronstein';
 
 /** How strongly the engine plays its own moves. The engine owns what each level means. */
 export type Level = 'novice' | 'casual' | 'club' | 'expert';
@@ -48,7 +74,7 @@ export interface GameState {
   turn: Color;
   moveNumber: number;
   check: Square | null;
-  lastMove: { from: Square; to: Square } | null;
+  lastMove: { from: Square; to: Square; castle?: CastleSquares | null } | null;
   history: HistoryEntry[];
   legalMoves: LegalMove[];
   status: GameStatus;
@@ -57,10 +83,25 @@ export interface GameState {
     enabled: boolean;
     whiteMs: number;
     blackMs: number;
+    /** The increment or the delay per move, whichever `method` says. */
     incrementMs: number;
+    method: TimeMethod;
+    whiteBaseMs: number | null;
+    blackBaseMs: number | null;
+    /** Under `delay`: how much of the delay the side to move has left. Null otherwise. */
+    delayLeftMs: number | null;
     running: Color | null;
   };
-  settings: { mode: Mode; humanColor: Color; level?: Level; depth: number; moveTimeMs: number };
+  settings: {
+    mode: Mode;
+    humanColor: Color;
+    level?: Level;
+    depth: number;
+    moveTimeMs: number;
+    variant: Variant;
+    /** The Chess960 start position the game was dealt, 0 to 959. Null in the standard game or from a position of one's own. */
+    startPosition: number | null;
+  };
   captured: { white: string[]; black: string[] };
   engineThinking: boolean;
 }
@@ -287,7 +328,8 @@ export type ServerMessage =
       type: 'symbolic_analysis';
       seq: number;
       positionId: number;
-      status: 'ok' | 'unavailable';
+      /** "skipped": the engine was too short of time on its own clock to ask Prolog before this move. */
+      status: 'ok' | 'unavailable' | 'skipped';
       facts: Fact[];
       plans: Plan[];
       moveHints: MoveHint[];
@@ -381,21 +423,22 @@ export type MessageOf<T extends ServerMessageType> = Extract<ServerMessage, { ty
 
 export type ClientCommand =
   | { type: 'sync' }
-  | { type: 'new_game'; humanColor?: Color; mode?: Mode; fen?: string }
+  | { type: 'new_game'; humanColor?: Color; mode?: Mode; fen?: string; variant?: Variant; startPosition?: number }
   | { type: 'make_move'; uci: string; positionId: number }
   | { type: 'undo_move' }
   | { type: 'request_analysis'; positionId: number }
   | { type: 'stop_search' }
   | { type: 'set_engine_depth'; depth?: number; moveTimeMs?: number }
   | { type: 'set_level'; level: Level }
-  | { type: 'set_time_control'; baseMs: number | null; incrementMs?: number }
+  | { type: 'set_time_control'; baseMs: number | null; incrementMs?: number; method?: TimeMethod; whiteBaseMs?: number; blackBaseMs?: number }
   | { type: 'set_mode'; mode: Mode; humanColor?: Color }
   | { type: 'inspect_square'; square: Square; positionId: number }
   | { type: 'request_line'; searchId: number }
   | { type: 'load_pgn'; pgn: string }
   | { type: 'explain_move'; uci: string; positionId: number }
   | { type: 'stop_review' }
-  | { type: 'resign' };
+  | { type: 'resign'; side?: Color }
+  | { type: 'agree_draw' };
 
 // ---------------------------------------------------------------- validation
 // A deliberately small structural check: enough to reject a message that would
@@ -456,6 +499,7 @@ const legalMove = shape({
   to: square,
   promotion: nullable(str),
   capture: bool,
+  castle: optional(nullable(shape({ kingFrom: square, kingTo: square, rookFrom: square, rookTo: square }))),
 });
 const score = shape({ cp: nullable(num), mate: nullable(num) });
 const searchInfo = {
@@ -534,7 +578,13 @@ const validators: Record<ServerMessageType, Check> = {
     turn: color,
     moveNumber: num,
     check: nullable(square),
-    lastMove: nullable(shape({ from: square, to: square })),
+    lastMove: nullable(
+      shape({
+        from: square,
+        to: square,
+        castle: optional(nullable(shape({ kingFrom: square, kingTo: square, rookFrom: square, rookTo: square }))),
+      }),
+    ),
     history: arr(shape({ ply: num, san: str, uci: str, by: oneOf('human', 'engine') })),
     legalMoves: arr(legalMove),
     status: str,
@@ -544,9 +594,20 @@ const validators: Record<ServerMessageType, Check> = {
       whiteMs: num,
       blackMs: num,
       incrementMs: num,
+      method: oneOf('increment', 'delay', 'bronstein'),
+      whiteBaseMs: nullable(num),
+      blackBaseMs: nullable(num),
+      delayLeftMs: nullable(num),
       running: nullable(color),
     }),
-    settings: shape({ mode: oneOf('play', 'analysis'), humanColor: color, depth: num, moveTimeMs: num }),
+    settings: shape({
+      mode: oneOf('play', 'local', 'analysis'),
+      humanColor: color,
+      depth: num,
+      moveTimeMs: num,
+      variant: oneOf('standard', 'chess960'),
+      startPosition: nullable(num),
+    }),
     captured: shape({ white: arr(str), black: arr(str) }),
     engineThinking: bool,
   }),
@@ -572,7 +633,7 @@ const validators: Record<ServerMessageType, Check> = {
   }),
   symbolic_analysis: shape({
     positionId: num,
-    status: oneOf('ok', 'unavailable'),
+    status: oneOf('ok', 'unavailable', 'skipped'),
     facts: arr(fact),
     plans: arr(shape({ id: str, kind: str, text: str, because: arr(str), viz: arr(viz) })),
     moveHints: arr(

@@ -148,8 +148,15 @@ annotation glyphs are skipped."
 Every move is checked against the move generator; none is taken on trust."
   (multiple-value-bind (tags tokens result) (pgn-tokens text)
     (let* ((fen (cdr (assoc "FEN" tags :test #'string-equal)))
+           ;; A Chess960 game says so in its Variant tag; then K and Q in its
+           ;; FEN mean the outermost rook, wherever that is.
+           (variant (cdr (assoc "Variant" tags :test #'string-equal)))
+           (chess960 (and variant
+                          (or (search "960" variant)
+                              (search "fischer" (string-downcase variant)))
+                          t))
            (start (if fen
-                      (handler-case (pos-from-fen fen)
+                      (handler-case (pos-from-fen fen :chess960 chess960)
                         (error ()
                           (return-from read-pgn-game
                             (list :start (pos-from-fen +start-fen+) :moves '() :sans '()

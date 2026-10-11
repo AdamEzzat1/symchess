@@ -1,15 +1,15 @@
 {
   "run": {
-    "date": "2026-10-07 22:42 UTC",
+    "date": "2026-10-10 23:37 UTC",
     "command": "sbcl --script engine/tests/experiment.lisp strength 100 300",
-    "engine": "symchess 0.8.0",
+    "engine": "symchess 0.9.0",
     "lisp": "SBCL 2.6.9",
     "prolog": "SWI-Prolog 10.0.2",
     "machine": "Intel64 Family 6 Model 140 Stepping 2, GenuineIntel, Win32",
     "processors": 8,
-    "note": "Run while the frontend was being built and screenshots taken on the same machine.",
-    "sourceDigest": "6fdb40c9d7c20306e9722f77538e2952",
-    "commit": "d6ac113",
+    "note": null,
+    "sourceDigest": "f5fdde1965feb561aedd9ad908bb4f51",
+    "commit": "4fb7d01",
     "uncommittedChanges": true
   },
   "configurations": [
@@ -53,20 +53,20 @@
       "baseline": "v07",
       "msPerMove": 100,
       "games": 48,
-      "wins": 23,
-      "draws": 10,
-      "losses": 15,
-      "points": 58.333
+      "wins": 21,
+      "draws": 13,
+      "losses": 14,
+      "points": 57.292
     },
     {
       "candidate": "new",
       "baseline": "v07",
       "msPerMove": 300,
       "games": 48,
-      "wins": 25,
-      "draws": 13,
-      "losses": 10,
-      "points": 65.625
+      "wins": 21,
+      "draws": 12,
+      "losses": 15,
+      "points": 56.250
     }
   ]
 }
