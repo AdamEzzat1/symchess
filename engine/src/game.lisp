@@ -1609,7 +1609,7 @@ number from one of those two searches or a fact from Prolog, and says which."
 (defun cmd-set-level (g msg)
   (let ((level (find-level (jget msg "level"))))
     (unless level
-      (protocol-error "bad_request" "level must be novice, club or expert."))
+      (protocol-error "bad_request" "level must be novice, casual, club or expert."))
     (set-game-level g level)
     (broadcast-game-state g)))
 

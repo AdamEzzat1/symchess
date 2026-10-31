@@ -1189,6 +1189,60 @@
   (check "the same text without the tag is the standard game, where that king cannot castle"
          (first (getf (read-pgn-game (game-text nil)) :error)) 1))
 
+(section "unplayable positions are refused")
+(flet ((refusal (fen)
+         (handler-case (progn (pos-from-fen fen) nil)
+           (error (e) (princ-to-string e)))))
+  (check "a white pawn on its last rank, white to move"
+         (refusal "P3k3/8/8/8/8/8/8/4K3 w - - 0 1") "A pawn cannot stand on a8.")
+  (check "a black pawn on its last rank, black to move"
+         (refusal "4k3/8/8/8/8/8/8/p3K3 b - - 0 1") "A pawn cannot stand on a1.")
+  (check "a pawn on its own first rank"
+         (refusal "4k3/8/8/8/8/8/8/4KP2 w - - 0 1") "A pawn cannot stand on f1.")
+  (check "two white kings"
+         (refusal "4k3/8/8/8/8/8/8/K3K3 w - - 0 1") "White must have exactly one king.")
+  (check "two black kings"
+         (refusal "k3k3/8/8/8/8/8/8/4K3 b - - 0 1") "Black must have exactly one king.")
+  (check "no king at all is still refused as before"
+         (and (refusal "8/8/8/8/8/8/8/4K3 w - - 0 1") t) t)
+  (check "a dozen queens"
+         (refusal "QQQQQQQQ/QQQQ4/8/8/8/8/8/4K2k w - - 0 1")
+         "White has more pieces than a game can produce.")
+  (check "nine pawns"
+         (refusal "4k3/8/8/8/8/p7/pppppppp/4K3 b - - 0 1")
+         "Black has more pieces than a game can produce.")
+  (check "a third knight with all eight pawns still on the board"
+         (refusal "4k3/8/8/8/8/8/PPPPPPPP/1NN1K1N1 w - - 0 1")
+         "White has more pieces than a game can produce.")
+  (check "nine queens and no pawns: eight promotions, so it may stand"
+         (refusal "QQQQQQQQ/Q7/8/8/8/8/8/4K2k w - - 0 1") nil)
+  (check "two extra queens for two missing pawns may stand"
+         (refusal "4k3/8/8/8/8/8/PPPPPP2/QQQ1K3 w - - 0 1") nil)
+  (check "an en-passant square with no pawn in front of it"
+         (refusal "4k3/8/8/8/8/8/3P4/4K3 b - e3 0 1") "No pawn can be taken en passant on e3.")
+  (check "an en-passant square of the wrong colour's pawn"
+         (refusal "4k3/8/8/3Pp3/8/8/8/4K3 w - e4 0 1") "No pawn can be taken en passant on e4.")
+  (check "an en-passant square that is occupied"
+         (refusal "4k3/8/4n3/3Pp3/8/8/8/4K3 w - e6 0 1") "No pawn can be taken en passant on e6.")
+  (check "an en-passant square whose square behind is occupied"
+         (refusal "4k3/4n3/8/3Pp3/8/8/8/4K3 w - e6 0 1") "No pawn can be taken en passant on e6.")
+  (check "an en-passant square on the edge of the board"
+         (refusal "4k3/8/8/8/8/8/8/4K3 w - e8 0 1") "No pawn can be taken en passant on e8.")
+  (check "a true en-passant square is read"
+         (pos-to-fen (pos-from-fen "4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 2"))
+         "4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 2")
+  (check "and taking there keeps the hash in step"
+         (hash-consistent-p (pos-from-fen "4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 2") 3) t))
+(let* ((g (make-game)) (*game* g))
+  (check "a client's unplayable position is a bad_fen error"
+         (handler-case (progn (cmd-new-game g (obj "mode" "local" "fen" "P3k3/8/8/8/8/8/8/4K3 w - - 0 1")) nil)
+           (protocol-error (e) (list (protocol-error-code e) (protocol-error-message e))))
+         '("bad_fen" "A pawn cannot stand on a8."))
+  (check "the level message names every level"
+         (handler-case (progn (cmd-set-level g (obj "level" "grandmaster")) nil)
+           (protocol-error (e) (protocol-error-message e)))
+         "level must be novice, casual, club or expert."))
+
 (section "json and websocket primitives")
 (check "json round trip"
        (json-encode (json-decode "{\"a\":[1,2,{\"b\":null}],\"c\":\"x\\ny\",\"d\":true,\"e\":-3}"))

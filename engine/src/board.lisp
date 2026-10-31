@@ -464,6 +464,42 @@ king (X-FEN). A file letter, A to H or a to h, names the rook's file
               (pos-castle-mask p) mask
               (pos-frc p) t)))))
 
+(defun check-playable (p)
+  "Refuse a position the engine could not play from: a pawn on the first or
+last rank, other than one king a side, more pieces than eight pawns and
+their promotions could leave, or an en-passant square no double push could
+have left behind."
+  (let ((b (pos-board p)))
+    (dotimes (file 8)
+      (dolist (rank '(0 7))
+        (let ((sq (make-sq file rank)))
+          (when (= (abs (aref b sq)) +pawn+)
+            (error "A pawn cannot stand on ~A." (square-name sq))))))
+    (dolist (color '(1 -1))
+      (let ((counts (make-array 7 :initial-element 0))
+            (name (if (= color 1) "White" "Black")))
+        (dotimes (sq 128)
+          (let ((piece (aref b sq)))
+            (when (and (on-board-p sq) (= (signum piece) color))
+              (incf (aref counts (abs piece))))))
+        (unless (= (aref counts +king+) 1)
+          (error "~A must have exactly one king." name))
+        (let ((pawns (aref counts +pawn+))
+              (promoted (+ (max 0 (- (aref counts +knight+) 2))
+                           (max 0 (- (aref counts +bishop+) 2))
+                           (max 0 (- (aref counts +rook+) 2))
+                           (max 0 (- (aref counts +queen+) 1)))))
+          (when (or (> pawns 8) (> promoted (- 8 pawns)))
+            (error "~A has more pieces than a game can produce." name)))))
+    (let ((ep (pos-ep p)) (side (pos-side p)))
+      (unless (minusp ep)
+        (let ((pawn-sq (- ep (* 16 side))) (behind (+ ep (* 16 side))))
+          (unless (and (on-board-p pawn-sq) (on-board-p behind)
+                       (= (aref b pawn-sq) (* (- side) +pawn+))
+                       (zerop (aref b ep))
+                       (zerop (aref b behind)))
+            (error "No pawn can be taken en passant on ~A." (square-name ep))))))))
+
 (defun pos-from-fen (fen &key chess960)
   (let* ((parts (split-spaces fen))
          (p (%make-pos))
@@ -487,6 +523,7 @@ king (X-FEN). A file letter, A to H or a to h, names the rook's file
     (setf (pos-ep p) (if (string= (fourth parts) "-") -1 (parse-square (fourth parts))))
     (setf (pos-halfmove p) (if (fifth parts) (parse-integer (fifth parts)) 0)
           (pos-fullmove p) (if (sixth parts) (parse-integer (sixth parts)) 1))
+    (check-playable p)
     (setf (pos-hash p) (compute-hash p))
     p))
 

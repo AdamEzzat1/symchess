@@ -76,7 +76,7 @@ const VIEWS = [
   ['board-3d-models', `${APP}/?pieces=3d&statues=models`,
     `document.querySelector('.board-3d-models')?.dataset.models === 'loaded' && /of 6 pieces from models/.test(document.querySelector('.board-3d-models').innerText)`,
     'the 3D board with its pieces loaded from .glb files (blockouts until sculpted models exist)'],
-  ['statues', position('rnbqkp2/8/8/8/8/8/8/RNBQKP2 w - - 0 1', 'pieces=3d&closeup=front'),
+  ['statues', position('rnbqk3/5p2/8/8/8/8/5P2/RNBQK3 w - - 0 1', 'pieces=3d&closeup=front'),
     `!!document.querySelector('canvas')`,
     'the six 3D statues, close up'],
 ];
